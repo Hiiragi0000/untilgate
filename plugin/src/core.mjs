@@ -150,6 +150,7 @@ export async function judge(root, frozen, { notice = again, evidence }) {
   // A check, or something running beside it, may have rewritten what the verdict rests on.
   if (intact) unchanged("Changed while the checks ran: %. A check must not change what it is judged by.");
   const has = (v) => result.checks.some((c) => c.verdict === v);
-  result.verdict = has("failed") ? "failed" : has("blocked") ? "blocked" : has("unverified") ? "unverified" : "passed";
+  // Counted by what passed, so that an answer nobody expected never adds up to a pass.
+  result.verdict = result.checks.every((c) => c.verdict === "passed") ? "passed" : has("failed") ? "failed" : has("blocked") ? "blocked" : has("unverified") ? "unverified" : "failed";
   return result;
 }

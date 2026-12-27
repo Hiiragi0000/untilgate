@@ -26,11 +26,11 @@ export async function appChecks(root, spec, dir) {
   // The app is not a child of this process, so it is stopped by the number the runner noted.
   const stop = () => { try { said = JSON.parse(readFileSync(answer, "utf8")); } catch { /* it ended before it could answer */ } if (said.pid && !said.stopped) stopTree({ pid: said.pid, kill() {} }); };
   running.add(stop);
-  const r = await execute([process.execPath, runner, ask], root, limit * 2 + list.reduce((n, c) => n + (c.timeoutMs ?? 60000), 0) + 30000);
+  const r = await execute([process.execPath, runner, ask], root, limit * 3 + list.reduce((n, c) => n + (c.timeoutMs ?? 60000) + 20000, 0) + 30000);
   running.delete(stop); stop();
   return list.map((c) => {
     // Only an explicit answer counts, so a test that ends the process early cannot pass.
-    const a = said.tests?.[c.id] ?? (said.all ? { ...said.all } : { verdict: "failed", detail: `The check ended without a result${r.timedOut ? " in time" : ""}. ${r.out.trim()}` });
+    const a = (Object.hasOwn(said.tests ?? {}, c.id) && said.tests[c.id]) || (said.all ? { ...said.all } : { verdict: "failed", detail: `This check, or one before it, ended the run without a result${r.timedOut ? " in time" : ""}. ${r.out.trim()}` });
     return { id: c.id, text: c.text, file: c.web ?? c.api, ms: Date.now() - started, ...a };
   });
 }

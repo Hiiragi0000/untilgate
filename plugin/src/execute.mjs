@@ -46,6 +46,8 @@ export function execute(run, cwd, timeout) {
     for (const s of [child.stdout, child.stderr]) s.setEncoding("utf8").on("data", add);
     const stop = () => stopTree(child), t = setTimeout(() => { timedOut = true; stop(); }, timeout);
     running.add(stop);
+    // What the command leaves running would answer the next check in place of new code, or hold the output open.
+    child.on("exit", stop);
     child.on("error", (e) => { running.delete(stop); clearTimeout(t); done({ launch: false, out: absent(e, run[0], cwd) }); });
     child.on("close", (code, signal) => { running.delete(stop); clearTimeout(t); done({ launch: true, code, signal, timedOut, out }); });
   });

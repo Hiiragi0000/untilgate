@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { check, describe, open, parse, store } from "./core.mjs";
+import { awaitsApproval, check, describe, open, parse, store } from "./core.mjs";
 import { stopAll } from "./execute.mjs";
 import { record } from "./history.mjs";
 import { treeId } from "./tree.mjs";
@@ -36,7 +36,7 @@ try {
     const again = r.verdict === "failed" && count <= LIMIT && !(waiting && before?.told === waiting);
     const told = r.verdict === "passed" ? undefined : r.changed && again ? r.changed : before?.told;
     // Remember only a settled outcome, and only if the checks left the project as it was.
-    s.write("seen.json", !again && r.verdict !== "blocked" && tree && treeId(root) === tree ? { tree, criteria: frozen.digest, verdict: r.verdict, open: r.verdict === "unverified" ? open(r) : undefined } : {});
+    s.write("seen.json", !again && r.verdict !== "blocked" && tree && treeId(root) === tree ? { tree, criteria: frozen.digest, verdict: r.verdict, open: r.verdict === "unverified" || awaitsApproval(r.checks) ? open(r) : undefined } : {});
     if (again) {
       s.write("attempts.json", { count, told });
       say({ decision: "block", reason: `Acceptance checks failed (attempt ${count} of ${LIMIT}). If a check itself is wrong, tell the user instead of working around it.\n${lines.join("\n")}` });

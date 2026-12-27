@@ -32,8 +32,10 @@ test("a .git that is a link shows nothing of the folder it names", { skip }, asy
 });
 test("a submodule is shown with the repository around it, when there is one", { skip }, async () => {
   const part = dir(), whole = dir(), outer = dir(), app = folder(outer, "app"); for (const d of [part, whole]) git(d, "init", "-q"); git(part, "commit", "-qm", "x", "--allow-empty");
-  git(whole, "submodule", "--quiet", "add", part, "sub"); assert.deepEqual(await shown(join(whole, "sub")), [whole, `${whole}/.git,readonly`]);
+  git(whole, "submodule", "--quiet", "add", part, "sub"); assert.deepEqual(await shown(join(whole, "sub")), [`${whole},readonly`, join(whole, "sub"), `${whole}/.git,readonly`, `${whole}/sub/.git,readonly`]);
   // A worktree of a submodule is not in that place, here in a home folder that is itself a repository.
   const side = join(outer, "side"); git(outer, "init", "-q"); git(join(whole, "sub"), "worktree", "add", "-q", side); assert.equal((await shown(side))[0], side);
   writeFileSync(join(app, ".git"), readFileSync(join(whole, "sub", ".git"))); assert.equal((await shown(app))[0], app);
+  // `git add` lists any repository it finds, which does not make it a submodule.
+  const own = folder(outer, "own"); git(own, "init", "-q"); git(own, "commit", "-qm", "x", "--allow-empty"); git(outer, "add", "own"); assert.deepEqual(await shown(own), [own, `${own}/.git,readonly`]);
 });

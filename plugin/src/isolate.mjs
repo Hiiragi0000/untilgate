@@ -36,8 +36,8 @@ const mount = (source, target, more = "") => ["--mount", [`type=bind`, `source=$
 const nearest = (dir) => (existsSync(join(dir, ".git")) ? dir : dirname(dir) === dir ? null : nearest(dirname(dir)));
 function repository(dir) {
   const own = nearest(dir), outer = own && nearest(dirname(own));
-  // A submodule is part of the repository around it, when that one lists it.
-  return outer && git(outer, "--literal-pathspecs", "ls-files", "--stage", "--", own).stdout?.startsWith("160000 ") ? repository(outer) : own;
+  // A submodule is part of the repository around it. `git add` also lists a repository that only happens to be there, but without .gitmodules.
+  return outer && existsSync(join(outer, ".gitmodules")) && git(outer, "--literal-pathspecs", "ls-files", "--stage", "--", own).stdout?.startsWith("160000 ") ? repository(outer) : own;
 }
 
 // Returns { run, engine, ... } when checks can run in a container without network, otherwise { reason }.
@@ -47,15 +47,15 @@ export async function isolate(root, image) {
   const { engine } = found;
   const real = realpathSync(root);
   // Checks may use code elsewhere in the same repository, as they can without a container.
-  const base = repository(real) ?? real;
+  const base = repository(real) ?? real, own = nearest(real) ?? real;
   // The same path inside and outside keeps absolute paths in the project working. Windows paths have no equivalent.
   const at = win ? "/work" : base;
   const inside = (p) => (win ? posix.join(at, relative(base, p).split(sep).join("/")) : p);
   const user = found.rootless ? engines[engine].user() : process.getuid ? ["--user", `${process.getuid()}:${process.getgid()}`, ...(process.getuid() ? ["--env", "HOME=/tmp"] : [])] : [];
-  const flags = ["--pull=never", "--network=none", "--init", "--security-opt=no-new-privileges", "--security-opt=label=disable", ...user, ...mount(base, at), `--workdir=${inside(real)}`];
-  // Git on this machine obeys what is in here, so a check must not be able to write it.
+  const flags = ["--pull=never", "--network=none", "--init", "--security-opt=no-new-privileges", "--security-opt=label=disable", ...user, ...mount(base, at, own === base ? "" : ",readonly"), ...(own === base ? [] : mount(own, inside(own))), `--workdir=${inside(real)}`];
+  // Git on this machine obeys what is in here, so a check must not be able to write it, or to put another folder of that name in the place of a submodule.
   // A link could show the container any other folder.
-  if (existsSync(join(base, ".git")) && !lstatSync(join(base, ".git")).isSymbolicLink()) flags.push(...mount(join(base, ".git"), posix.join(at, ".git"), ",readonly"));
+  for (const d of new Set([base, own])) if (existsSync(join(d, ".git")) && !lstatSync(join(d, ".git")).isSymbolicLink()) flags.push(...mount(join(d, ".git"), posix.join(inside(d), ".git"), ",readonly"));
 
   async function run([cmd, ...args], timeout, extra = []) {
     if (!cmd) return { launch: false, out: "The command is empty" };

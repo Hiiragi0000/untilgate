@@ -1,8 +1,8 @@
 import { execFile, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, realpathSync, rmdirSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, realpathSync, rmdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join, posix, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, posix, relative, sep } from "node:path";
 import { execute, running } from "./execute.mjs";
 import { git } from "./tree.mjs";
 
@@ -32,6 +32,14 @@ export async function findEngine(image) {
 
 const mount = (source, target, more = "") => ["--mount", [`type=bind`, `source=${source}`, `target=${target}`].map((f) => (/[",]/.test(f) ? `"${f.replaceAll('"', '""')}"` : f)).join(",") + more];
 
+// The repository around a folder, found by looking. Git itself obeys settings, and a check can leave a .git here whose settings name any other folder.
+const nearest = (dir) => (existsSync(join(dir, ".git")) ? dir : dirname(dir) === dir ? null : nearest(dirname(dir)));
+function repository(dir) {
+  const own = nearest(dir), outer = own && nearest(dirname(own));
+  // A submodule is part of the repository around it, when that one lists it.
+  return outer && git(outer, "--literal-pathspecs", "ls-files", "--stage", "--", own).stdout?.startsWith("160000 ") ? repository(outer) : own;
+}
+
 // Returns { run, engine, ... } when checks can run in a container without network, otherwise { reason }.
 export async function isolate(root, image) {
   const found = await findEngine(image);
@@ -39,16 +47,15 @@ export async function isolate(root, image) {
   const { engine } = found;
   const real = realpathSync(root);
   // Checks may use code elsewhere in the same repository, as they can without a container.
-  const line = (...a) => { const r = git(real, ...a); return r.status === 0 ? r.stdout.replace(/\r?\n$/, "") : ""; };
-  const top = resolve(line("rev-parse", "--show-superproject-working-tree") || line("rev-parse", "--show-toplevel") || real);
-  const base = relative(top, real).startsWith("..") ? real : top;
+  const base = repository(real) ?? real;
   // The same path inside and outside keeps absolute paths in the project working. Windows paths have no equivalent.
   const at = win ? "/work" : base;
   const inside = (p) => (win ? posix.join(at, relative(base, p).split(sep).join("/")) : p);
   const user = found.rootless ? engines[engine].user() : process.getuid ? ["--user", `${process.getuid()}:${process.getgid()}`, ...(process.getuid() ? ["--env", "HOME=/tmp"] : [])] : [];
   const flags = ["--pull=never", "--network=none", "--init", "--security-opt=no-new-privileges", "--security-opt=label=disable", ...user, ...mount(base, at), `--workdir=${inside(real)}`];
   // Git on this machine obeys what is in here, so a check must not be able to write it.
-  if (existsSync(join(base, ".git"))) flags.push(...mount(join(base, ".git"), posix.join(at, ".git"), ",readonly"));
+  // A link could show the container any other folder.
+  if (existsSync(join(base, ".git")) && !lstatSync(join(base, ".git")).isSymbolicLink()) flags.push(...mount(join(base, ".git"), posix.join(at, ".git"), ",readonly"));
 
   async function run([cmd, ...args], timeout, extra = []) {
     if (!cmd) return { launch: false, out: "The command is empty" };

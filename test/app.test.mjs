@@ -48,14 +48,27 @@ test("status says passed only while the checked state still stands", () => {
   writeFileSync(join(p.root, "quality.json"), "{"); assert.match(p.app(["status"]).out, /^NOT VERIFIED.*changed after approval/);
 });
 test("status does not trust an old pass outside git, or a criterion for a person", () => {
-  const p = setup({ git: false }); p.app(["start", "g"], [approve, stop]); assert.match(p.app(["status"]).out, /^NOT VERIFIED.*unknown/);
+  const p = setup({ git: false }); p.app(["start", "g"], [approve, stop]); assert.match(p.app(["status"]).out, /^NOT VERIFIED.*unknown\. That needs a git repository/);
   const q = setup({ criteria: [{ id: "looks", text: "Looks right", manual: true }] }); q.app(["start", "g"], [approve, stop]); assert.match(q.app(["status"]).out, /^NOT VERIFIED \(unverified\)[^]*\[unverified\] looks/);
 });
 test("report counts each case and can be limited", () => {
   const p = setup(); writeFileSync(join(p.root, "bad"), ""); p.app(["start", "first"], [approve, stop, stop]); p.app(["start", "second"], [["approve", "s2", "hi"]]);
   const all = p.app(["report"]).out; assert.match(all, /## Case 1: first[^]*Approvals: 1[^]*Checks: 2 \(passed 0, failed 2[^]*Sent back to Claude: 2[^]*ok \(failed\)[^]*## Case 2: second/);
   assert.doesNotMatch(p.app(["report", "2"]).out, /first/); assert.match(p.app(["report", "--since", "2999-01-01"]).out, /Nothing recorded/);
-  for (const bad of [["report", "--since"], ["report", "--since", "2026-99-01"], ["report", "7"], ["start", "--model", "opus"], ["status", "x"], []]) assert.equal(p.app(bad).code, 2, bad.join(" "));
+  for (const bad of [["report", "--since"], ["report", "--since", "2026-99-01"], ["report", "--since", "2026-02-31"], ["report", "7"], ["start", "--model", "opus"], ["status", "x"], []]) assert.equal(p.app(bad).code, 2, bad.join(" "));
+});
+test("a verdict is not given to a case that agreed to nothing", () => {
+  const p = setup(); assert.match(p.app(["start", "one"], [approve, stop]).out, /Case 1\. passed/);
+  assert.match(p.app(["start", "two"], [["approve", "s2", "hi"]]).out, /Case 2\. The criteria in force were not agreed in this case\. The project: passed/);
+  assert.match(p.app(["report", "2"]).out, /Now: The criteria in force were not agreed/); assert.match(p.app(["report", "1"]).out, /Now: passed/); assert.equal(p.app(["status"]).code, 0);
+});
+test("status explains a failure that is not one of the criteria", () => {
+  const p = setup(), file = join(p.root, "quality.json"), text = readFileSync(file, "utf8"); p.app(["start", "g"], [approve]); writeFileSync(file, text + "\n"); p.app(["resume"], [stop]); writeFileSync(file, text);
+  assert.match(p.app(["status"]).out, /^NOT VERIFIED \(failed\)[^]*\[passed\] ok[^]*\[failed\] What was approved had changed/);
+});
+test("a worktree of its own is refused, and a home folder that cannot be used is an error, not a changed file", () => {
+  const p = setup(); for (const a of [["--worktree", "x"], ["-w"], ["--worktree=x"]]) { const r = p.app(["start", "g", "--", ...a]); assert.equal(r.code, 2); assert.match(r.err, /git worktree add/); } assert.equal(p.calls().length, 0);
+  const r = p.app(["verify", "x"], [], { CLAUDE_CONFIG_DIR: join(p.root, "quality.json") }); assert.equal(r.code, 2); assert.doesNotMatch(r.err, /\n\s+at /);
 });
 test("Claude Code off the PATH is found or named, and otherwise explained", () => {
   const p = setup(), key = Object.keys(process.env).find((k) => k.toUpperCase() === "PATH"), empty = dir(), off = { [key]: empty, HOME: empty, USERPROFILE: empty };

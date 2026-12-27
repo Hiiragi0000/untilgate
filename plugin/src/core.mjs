@@ -8,7 +8,7 @@ import { git } from "./tree.mjs";
 import { harmless, packages, scriptsOf, settings, unprotected } from "./scripts.mjs";
 
 export const FILE = "quality.json";
-const CHANGED = "criteria-unchanged";
+export const CHANGED = "criteria-unchanged";
 const sha = (x) => createHash("sha256").update(x).digest("hex");
 
 export function parse(text) {

@@ -8,7 +8,7 @@ import { git } from "./tree.mjs";
 import { harmless, packages, scriptsOf, settings, unprotected } from "./scripts.mjs";
 
 export const FILE = "quality.json";
-const CHANGED = "criteria-unchanged";
+export const CHANGED = "criteria-unchanged";
 const sha = (x) => createHash("sha256").update(x).digest("hex");
 
 export function parse(text) {
@@ -69,6 +69,7 @@ export function store(root, data) {
 export function freeze(root, data, { replace = false } = {}) {
   const s = store(root, data);
   if (s.read("frozen.json") && !replace) throw Error("criteria are already approved. To approve the current version, send `approve criteria again` (on the command line: freeze --replace)");
+  if (!existsSync(join(root, FILE))) throw Error(`there is no ${FILE} in this folder. Ask Claude to draft one from your goal`);
   const text = readFileSync(join(root, FILE), "utf8");
   const frozen = { text, ...fingerprint(root, text), at: new Date().toISOString() };
   s.write("frozen.json", frozen);
@@ -108,7 +109,7 @@ export async function judge(root, frozen, { notice = again, evidence }) {
   const spec = parse(frozen.text);
   const result = { version: 1, criteria: frozen.digest, isolated: false, isolation: { reason: "no check ran" }, checks: [], started: new Date().toISOString() };
   const path = join(root, FILE);
-  const unchanged = () => {
+  const unchanged = (say = notice) => {
     let now;
     try { now = fingerprint(root, existsSync(path) ? readFileSync(path, "utf8") : "", frozen.watched); } catch { now = { digest: "invalid", parts: [] }; }
     if (now.digest === frozen.digest) return true;
@@ -120,7 +121,7 @@ export async function judge(root, frozen, { notice = again, evidence }) {
     const differs = now.parts.filter(([p, h]) => old.get(p) !== h).map(([p]) => p), added = differs.filter((p) => old.get(p) === "missing");
     const changed = [...(same ? [] : [FILE]), ...differs.filter((p) => !added.includes(p))].join(", ");
     const what = [changed, added.length ? `new files: ${added.join(", ")}` : ""].filter(Boolean).join("; ");
-    result.checks.push({ id: CHANGED, verdict: "failed", detail: notice.replace("%", () => what || FILE) });
+    result.checks.push({ id: CHANGED, verdict: "failed", detail: say.replace("%", () => what || FILE) });
     return false;
   };
   const intact = unchanged();
@@ -131,10 +132,13 @@ export async function judge(root, frozen, { notice = again, evidence }) {
   if (live) { result.isolated = false; result.isolation = { reason: "checks of the running app run directly on this machine" }; }
   const one = async (c) => {
     if (c.manual) return { id: c.id, text: c.text, verdict: "unverified", detail: "Needs a person" };
-    const start = Date.now();
-    const r = await (box.run ? box.run(c.run, c.timeoutMs ?? 60000) : execute(c.run, root, c.timeoutMs ?? 60000));
+    const start = Date.now(), limit = c.timeoutMs ?? 60000;
+    const r = await (box.run ? box.run(c.run, limit) : execute(c.run, root, limit)), out = r.out.trim();
     const verdict = !r.launch ? "blocked" : r.code === 0 && !r.timedOut ? "passed" : "failed";
-    return { id: c.id, text: c.text, verdict, run: c.run, code: r.code ?? null, timedOut: !!r.timedOut, ms: Date.now() - start, detail: r.out.trim() };
+    // Output that looks fine, or none at all, does not say why it failed.
+    const why = r.timedOut ? `Stopped at its time limit of ${limit} ms (timeoutMs of this criterion in ${FILE}).${r.code === 0 ? " The command had ended with success, but something it started was still running." : ""}`
+      : r.signal ? `Ended by ${r.signal}.` : verdict === "failed" && !out ? `No output (exit code ${r.code}).` : "";
+    return { id: c.id, text: c.text, verdict, run: c.run, code: r.code ?? null, timedOut: !!r.timedOut, ms: Date.now() - start, detail: [why, out].filter(Boolean).join("\n") };
   };
   // Checks share one working folder, so only those declared independent run side by side.
   const own = spec.criteria.filter((c) => !c.web && !c.api), together = own.filter((c) => c.independent), rest = own.filter((c) => !c.independent), found = new Map();
@@ -144,7 +148,7 @@ export async function judge(root, frozen, { notice = again, evidence }) {
   if (live) for (const r of await appChecks(root, spec, evidenceDir(evidence, result.started))) found.set(r.id, r);
   result.checks.push(...spec.criteria.map((c) => found.get(c.id)));
   // A check, or something running beside it, may have rewritten what the verdict rests on.
-  if (intact) unchanged();
+  if (intact) unchanged("Changed while the checks ran: %. A check must not change what it is judged by.");
   const has = (v) => result.checks.some((c) => c.verdict === v);
   result.verdict = has("failed") ? "failed" : has("blocked") ? "blocked" : has("unverified") ? "unverified" : "passed";
   return result;

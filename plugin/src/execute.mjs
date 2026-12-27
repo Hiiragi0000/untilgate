@@ -36,15 +36,17 @@ export function stopTree(child) {
 export const running = new Set();
 export const stopAll = () => { for (const stop of running) try { stop(); } catch { /* already gone */ } };
 
+export const absent = (e, cmd, cwd) => e.code !== "ENOENT" ? e.message : existsSync(resolve(cwd, cmd)) ? `The program that the first line of ${cmd} names was not found` : `The program ${cmd} was not found. Install it, or check its name and the PATH`;
+
 export function execute(run, cwd, timeout) {
   return new Promise((done) => {
     let out = "", timedOut = false, child;
     try { child = start(run, { cwd, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: !win }); } catch (e) { return done({ launch: false, out: e.message }); }
     const add = (b) => { out = (out + b).slice(-4000); };
-    child.stdout.on("data", add); child.stderr.on("data", add);
+    for (const s of [child.stdout, child.stderr]) s.setEncoding("utf8").on("data", add);
     const stop = () => stopTree(child), t = setTimeout(() => { timedOut = true; stop(); }, timeout);
     running.add(stop);
-    child.on("error", (e) => { running.delete(stop); clearTimeout(t); done({ launch: false, out: e.message }); });
-    child.on("close", (code) => { running.delete(stop); clearTimeout(t); done({ launch: true, code, timedOut, out }); });
+    child.on("error", (e) => { running.delete(stop); clearTimeout(t); done({ launch: false, out: absent(e, run[0], cwd) }); });
+    child.on("close", (code, signal) => { running.delete(stop); clearTimeout(t); done({ launch: true, code, signal, timedOut, out }); });
   });
 }

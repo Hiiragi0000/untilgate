@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { describe, FILE, fingerprint, open, parse } from "../plugin/src/core.mjs";
+import { CHANGED, describe, FILE, fingerprint, open, parse } from "../plugin/src/core.mjs";
 import { history } from "../plugin/src/history.mjs";
 import { treeId } from "../plugin/src/tree.mjs";
 import { cases } from "./cases.mjs";
@@ -15,13 +15,19 @@ export function current(root, s) {
   if (!frozen) return not("unverified", existsSync(path) ? `${FILE} is drafted but not approved.` : "no acceptance criteria have been agreed.");
   let now;
   try { now = fingerprint(root, readFileSync(path, "utf8"), frozen.watched).digest; } catch { /* unreadable criteria are changed criteria */ }
-  if (now !== frozen.digest) return not("failed", "the criteria or a protected file changed after approval.", { frozen });
+  if (now !== frozen.digest) return not("failed", "something you approved changed after approval: the criteria, a protected file, or package scripts and settings.", { frozen });
   const last = s.read("last.json");
   if (last?.criteria !== frozen.digest) return not("unverified", "nothing has been checked since the approval.", { frozen });
   if (last.verdict !== "passed") return not(last.verdict, `last checked ${time(last.started)}.${last.verdict === "unverified" ? ` ${open(last)}` : ""}`, { frozen, last });
   const seen = history(s.path("history.jsonl")).findLast((e) => e.event === "checked" && e.started === last.started)?.tree;
-  if (!seen || seen !== treeId(root)) return not("unverified", `passed ${time(last.started)}, but ${seen ? "the project has changed since" : "whether the project has changed since is unknown"}.`, { frozen, last });
+  if (!seen || seen !== treeId(root)) return not("unverified", `passed ${time(last.started)}, but ${seen ? "the project has changed since" : "whether the project has changed since is unknown. That needs a git repository without submodules or other repositories inside it, such as worktrees that git does not ignore"}.`, { frozen, last });
   return { verdict: "passed", line: `passed ${time(last.started)}, and nothing has changed since.`, frozen, last };
+}
+
+// A verdict belongs to the case whose approval is in force, so a new case does not start as "passed".
+export function lineFor(root, s, id) {
+  const { line, frozen } = current(root, s), by = history(s.path("history.jsonl")).findLast((e) => e.event === "approved")?.case;
+  return !frozen || by === id ? line : `The criteria in force were not agreed in this case. The project: ${line}`;
 }
 
 export function statusText(root, s) {
@@ -30,6 +36,7 @@ export function statusText(root, s) {
     out.push("", `Criteria approved ${time(frozen.at)}:`);
     const found = new Map(last?.checks.map((c) => [c.id, c.verdict]));
     for (const c of parse(frozen.text).criteria) out.push(`  [${found.get(c.id) ?? "not checked"}] ${c.id}: ${oneLine(c.text)}`);
+    if (last?.checks.some((c) => c.id === CHANGED)) out.push("  [failed] What was approved had changed at that check.");
     if (last) out.push(describe(last));
     const kept = last?.checks.flatMap((c) => c.evidence ?? []) ?? [];
     if (kept.length) out.push(`Evidence: ${dirname(kept[0])}`);
@@ -41,7 +48,7 @@ export function statusText(root, s) {
 
 export function report(root, s, { only, since, name }) {
   const events = history(s.path("history.jsonl")).filter((e) => (!only || e.case === only) && (!since || new Date(e.at) >= since));
-  const out = [`# ${name}`, "", `Now: ${current(root, s).line}`, "", `Covers ${since ? `events since ${time(since)}` : "all recorded events"}${only ? ` of case ${only}` : ""}. Checks run by hand or in CI are not recorded.`];
+  const out = [`# ${name}`, "", `Now: ${only ? lineFor(root, s, only) : current(root, s).line}`, "", `Covers ${since ? `events since ${time(since)}` : "all recorded events"}${only ? ` of case ${only}` : ""}. Checks run by hand or in CI are not recorded.`];
   const section = (title, mine, more = []) => {
     const checked = mine.filter((e) => e.event === "checked"), count = (v) => checked.filter((e) => e.verdict === v).length;
     out.push("", `## ${title}`, "", ...more, `- Approvals: ${mine.filter((e) => e.event === "approved").length}`,

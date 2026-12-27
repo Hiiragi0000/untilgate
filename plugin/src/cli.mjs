@@ -2,16 +2,19 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { check, describe, freeze, open } from "./core.mjs";
+import { stopAll } from "./execute.mjs";
 import { checkAgainst } from "./target.mjs";
 const data = process.env.CLAUDE_PLUGIN_DATA ?? join(homedir(), ".untilgate");
 const [cmd, ...rest] = process.argv.slice(2);
 const codes = { passed: 0, failed: 1, blocked: 3, unverified: 4 };
+// The checks have process groups of their own, so Ctrl+C or a cancelled CI job would leave them running.
+for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(s, () => { stopAll(); process.exit(130); });
 try {
   if (cmd === "freeze") console.log(`frozen ${freeze(process.cwd(), data, { replace: rest.includes("--replace") }).digest}`);
   // An empty or mistyped target must never turn into a check of the local approval.
   else if (cmd === "check" && rest.length) {
     if (rest.length !== 2 || rest[0] !== "--base") throw Error("usage: check --base <commit>");
-    const r = await checkAgainst(process.cwd(), rest[1]);
+    const r = await checkAgainst(process.cwd(), rest[1], data);
     console.log(JSON.stringify(r, null, 2)); process.exitCode = codes[r.verdict];
     const { source, base, unprotected } = r.evidence;
     console.error(`${r.verdict === "passed" ? "passed" : `NOT VERIFIED (${r.verdict})`}: criteria from ${base.slice(0, 12)}, ${source} evidence. ${r.verdict === "unverified" ? `${open(r)} ` : ""}${describe(r)}`);

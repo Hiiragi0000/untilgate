@@ -13,7 +13,7 @@ const ALONE = { GIT_ALLOW_PROTOCOL: "none", GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL
 export const git = (cwd, ...args) => run(cwd, [...SAFE, ...args], ALONE);
 
 // Git LFS keeps a note with the hash in place of the file. Whether `file` is what `note` names.
-export const noted = (note, file) => { const oid = /^version https:\/\/git-lfs\.github\.com\/spec\/v1\noid sha256:([0-9a-f]{64})\n/.exec(note)?.[1]; try { return !!oid && sha(readFileSync(file)) === oid; } catch { return false; } };
+export const noted = (note, file) => { const oid = /^version https:\/\/git-lfs\.github\.com\/spec\/v1\r?\noid sha256:([0-9a-f]{64})\r?\n/.exec(note)?.[1]; try { return !!oid && sha(readFileSync(file)) === oid; } catch { return false; } };
 
 // `git status` also runs the filters that the settings name, and looks into submodules, which have settings of their own.
 export function status(root) {

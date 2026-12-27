@@ -148,7 +148,7 @@ test("a session that moved to another worktree is not told that its work passed"
   freeze(p.root, p.data); assert.match(hook(p, "stop", { cwd: side }).systemMessage, /^NOT VERIFIED: this session has moved to .*side, but approval and checks here are for .* start Claude Code in .*side.? and send `approve criteria` there\.$/); assert.equal(store(p.root, p.data).read("last.json"), null);
   assert.match(hook(p, "approve", { cwd: side, prompt: "approve criteria again" }).systemMessage, /^Not approved: this session has moved/);
   assert.equal(hook(p, "stop", { cwd: join(p.root, "sub") }), null); assert.equal(store(p.root, p.data).read("last.json").verdict, "passed");
-  const top = dir(), app = project({ "quality.json": spec([node, "-e", "0"]) }, join(top, "app")), other = join(dir(), "other"); commit(top); git(top, "worktree", "add", "-q", other); freeze(app.root, app.data); assert.ok(hook(app, "stop", { cwd: join(other, "app") }).systemMessage.includes(`start Claude Code in ${join(realpathSync(other), "app")}`));
+  const top = dir(), app = project({ "quality.json": spec([node, "-e", "0"]) }, join(top, "app")), other = join(dir(), "other"); commit(top); git(top, "worktree", "add", "-q", other); freeze(app.root, app.data); assert.ok(hook(app, "stop", { cwd: join(other, "app") }).systemMessage.includes(`start Claude Code in ${join(realpathSync.native(other), "app")}`));
 });
 test("ending the session stops the checks", { skip: win && "Windows has no such signal" }, async () => {
   const p = project({ "quality.json": spec([node, "-e", "require('fs').writeFileSync('pid',String(process.pid));setInterval(()=>{},1e3)"]) }), file = join(p.root, "pid"), wait = () => new Promise((r) => setTimeout(r, 25)); freeze(p.root, p.data);

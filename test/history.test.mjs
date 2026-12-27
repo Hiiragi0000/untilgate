@@ -31,3 +31,16 @@ test("waiting for a person is not worded as a failure, nor as a pass", () => {
   assert.match(hook(setup(good, true)).systemMessage, /^NOT VERIFIED \(unverified\)\. Waiting for a person to check: 1\./);
   const q = setup(bad); let last; for (let i = 0; i < 4; i++) last = hook(q); assert.match(last.systemMessage, /^NOT VERIFIED \(failed\)\. This work has not passed/); assert.doesNotMatch(last.systemMessage, /all \d+ passed/);
 });
+test("a change that only the user can accept is not worded as failed work, nor as a pass", () => {
+  const rewrite = (p, f) => { const file = join(p.root, "quality.json"), spec = JSON.parse(readFileSync(file, "utf8")); f(spec); writeFileSync(file, JSON.stringify(spec)); };
+  const wait = /^NOT VERIFIED \(failed\)\. What you approved has changed, so nothing counts as passed until you accept the change\. No other check failed\./;
+  // A proposal for the next request, written over the approved one.
+  const p = project(good); assert.equal(spawnSync("git", ["init", "-q"], { cwd: p.root }).status, 0); freeze(p.root, p.data); rewrite(p, (s) => { s.criteria[0].text = "Next"; });
+  assert.equal(hook(p).decision, "block"); assert.match(hook(p).systemMessage, wait); assert.match(hook(p).systemMessage, /accept the change[^]*Nothing has changed since/);
+  // A protected file written after the approval: said at the approval, and told apart from a changed one.
+  const q = project(good); rewrite(q, (s) => { s.protect.push("later.mjs"); }); assert.match(hook(q, "approve", { prompt: "approve criteria" }).systemMessage, /do not exist yet: later\.mjs\./);
+  writeFileSync(join(q.root, "later.mjs"), ""); hook(q); const said = hook(q).systemMessage; assert.match(said, wait); assert.match(said, /Changed after approval: new files: later\.mjs\./);
+  // A weakened test passes, so the count of passed checks must not appear. A check that fails as well is not only waiting.
+  const w = project(bad); freeze(w.root, w.data); writeFileSync(join(w.root, "exam.mjs"), ""); hook(w); const weak = hook(w).systemMessage; assert.match(weak, wait); assert.doesNotMatch(weak, /\d+ passed/);
+  const f = project(bad); freeze(f.root, f.data); rewrite(f, (s) => { s.criteria[0].text = "Next"; }); let last; for (let i = 0; i < 4; i++) last = hook(f); assert.match(last.systemMessage, /^NOT VERIFIED \(failed\)\. This work has not passed/);
+});

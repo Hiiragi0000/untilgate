@@ -8,6 +8,7 @@ import { git } from "./tree.mjs";
 import { harmless, packages, scriptsOf, settings, unprotected } from "./scripts.mjs";
 
 export const FILE = "quality.json";
+const CHANGED = "criteria-unchanged";
 const sha = (x) => createHash("sha256").update(x).digest("hex");
 
 export function parse(text) {
@@ -77,8 +78,13 @@ export function freeze(root, data, { replace = false } = {}) {
 
 export const describe = (r) => (r.isolated ? `Isolation: ${r.isolation.engine} container without network, image ${r.isolation.image}.` : `Isolation: none (${r.isolation.reason}).`);
 
+// Only the user can settle this: something they approved changed, or was written since, and nothing else is wrong.
+export const awaitsApproval = (checks) => checks.some((c) => c.id === CHANGED) && checks.every((c) => c.id === CHANGED || c.verdict === "passed" || c.verdict === "unverified");
+
 // "unverified" means nothing failed and only a person can settle the rest. Never worded as a pass of the whole.
 export function open({ verdict, checks }) {
+  // The other results rest on what changed, so they are never counted here: a weakened test passes too.
+  if (awaitsApproval(checks)) return "What you approved has changed, so nothing counts as passed until you accept the change. No other check failed.";
   if (verdict !== "unverified") return "This work has not passed its acceptance checks.";
   const people = checks.filter((c) => c.verdict === "unverified").length, automated = checks.length - people;
   return `${automated ? `Automated checks: all ${automated} passed. ` : ""}Waiting for a person to check: ${people}.`;
@@ -111,8 +117,10 @@ export async function judge(root, frozen, { notice = again, evidence }) {
     // Compared by the approved list, so a proposal that drops a file from its own list still has that file named.
     try { now = fingerprint(root, frozen.text, frozen.watched); } catch { now = { parts: [] }; }
     const same = existsSync(path) && readFileSync(path, "utf8") === frozen.text;
-    const changed = [...(same ? [] : [FILE]), ...now.parts.filter(([p, h]) => old.get(p) !== h).map(([p]) => p)];
-    result.checks.push({ id: "criteria-unchanged", verdict: "failed", detail: notice.replace("%", () => changed.join(", ") || FILE) });
+    const differs = now.parts.filter(([p, h]) => old.get(p) !== h).map(([p]) => p), added = differs.filter((p) => old.get(p) === "missing");
+    const changed = [...(same ? [] : [FILE]), ...differs.filter((p) => !added.includes(p))].join(", ");
+    const what = [changed, added.length ? `new files: ${added.join(", ")}` : ""].filter(Boolean).join("; ");
+    result.checks.push({ id: CHANGED, verdict: "failed", detail: notice.replace("%", () => what || FILE) });
     return false;
   };
   const intact = unchanged();

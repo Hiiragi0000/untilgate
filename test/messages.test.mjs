@@ -1,7 +1,7 @@
 // What people are told when something did not go as planned, and what is left behind.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
@@ -57,4 +57,9 @@ test("reading the target leaves the user's repository as it was", () => {
 test("records of a check against a target stay in the user's own folder", () => {
   const p = proposal([{ api: "asks.mjs" }], { "asks.mjs": "export default async ({ url }) => { await fetch(url); };", "server.mjs": `import { createServer } from "node:http"; createServer((q, s) => s.end("ok")).listen(process.env.PORT);` }, { app: { start: [node, "server.mjs"] } });
   const r = cli(p, "check", "--base", "HEAD^1"); assert.equal(r.status, 0, r.stderr); assert.ok(JSON.parse(r.stdout).checks[0].evidence[0].startsWith(join(p.data, "gate-evidence")));
+});
+test("what is missing is named in plain words", async () => {
+  const [none] = await details({ run: ["no-such-tool-xyz"] }); assert.equal(none, "The program no-such-tool-xyz was not found. Install it, or check its name and the PATH");
+  if (!win) { const p = project([{ run: ["./check"] }], { check: "#!/no/such/shell\n" }); chmodSync(join(p.root, "check"), 0o755); freeze(p.root, p.data); assert.equal((await check(p.root, p.data)).checks[0].detail, "The program that the first line of ./check names was not found"); }
+  assert.match(hook({ root: dir(), data: dir() }, "approve", { prompt: "approve criteria" }).systemMessage, /^Not approved: there is no quality\.json in this folder/);
 });

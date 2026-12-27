@@ -9,11 +9,11 @@ A Claude Code plugin that checks agreed acceptance criteria before work is calle
 | Verdict | Meaning |
 |---|---|
 | passed | Every criterion ran and succeeded |
-| failed | A criterion failed, or the criteria or a protected file changed after approval |
+| failed | A criterion failed, or something approved has changed: the criteria, a protected file, or package scripts and settings |
 | blocked | The environment could not run a check |
 | unverified | A person still has to look |
 
-Only `passed` counts as done. Each check has 60 seconds. For a longer one, set `"timeoutMs"` in its criterion.
+Only `passed` counts as done. Each check has 60 seconds. For a longer one, set `"timeoutMs"` in its criterion. When Claude finishes, all checks together have 570 seconds. There is no such limit in CI or on the command line.
 
 ## Install
 

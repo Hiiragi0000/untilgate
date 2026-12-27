@@ -69,6 +69,7 @@ export function store(root, data) {
 export function freeze(root, data, { replace = false } = {}) {
   const s = store(root, data);
   if (s.read("frozen.json") && !replace) throw Error("criteria are already approved. To approve the current version, send `approve criteria again` (on the command line: freeze --replace)");
+  if (!existsSync(join(root, FILE))) throw Error(`there is no ${FILE} in this folder. Ask Claude to draft one from your goal`);
   const text = readFileSync(join(root, FILE), "utf8");
   const frozen = { text, ...fingerprint(root, text), at: new Date().toISOString() };
   s.write("frozen.json", frozen);

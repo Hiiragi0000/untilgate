@@ -15,7 +15,7 @@ export function current(root, s) {
   if (!frozen) return not("unverified", existsSync(path) ? `${FILE} is drafted but not approved.` : "no acceptance criteria have been agreed.");
   let now;
   try { now = fingerprint(root, readFileSync(path, "utf8"), frozen.watched).digest; } catch { /* unreadable criteria are changed criteria */ }
-  if (now !== frozen.digest) return not("failed", "the criteria or a protected file changed after approval.", { frozen });
+  if (now !== frozen.digest) return not("failed", "something you approved changed after approval: the criteria, a protected file, or package scripts and settings.", { frozen });
   const last = s.read("last.json");
   if (last?.criteria !== frozen.digest) return not("unverified", "nothing has been checked since the approval.", { frozen });
   if (last.verdict !== "passed") return not(last.verdict, `last checked ${time(last.started)}.${last.verdict === "unverified" ? ` ${open(last)}` : ""}`, { frozen, last });

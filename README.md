@@ -94,7 +94,7 @@ Run it on the merge result. The criteria, protected files and package scripts ar
 - Checks run in a container without network when `quality.json` names an `image` that is already on this machine and Docker Engine or Podman can use it. Otherwise they run directly on your machine and the result says `Isolation: none` with the reason. In that case use it only on code you trust.
 - `web` and `api` checks always run directly on your machine, also when `image` is set, and the result then says `Isolation: none`.
 - A container can still write to the repository folder, except `.git`. It does not receive your environment variables. An image tag can be rebuilt locally after approval; name the image by digest to rule that out.
-- Results are reused only while the project's git content is unchanged. Changes outside it, such as a database or an ignored file, are not noticed until the next change or CI run.
+- Results are reused only while the project's git content is unchanged, or when only `quality.json` differs from what was approved, which never passes. Changes outside it, such as a database or an ignored file, are not noticed until the next change or CI run.
 - The guard against self-approval matches command text and can be bypassed. The check in CI is the authority, once the target branch requires it.
 - In small trials (three tasks, seven runs with and seven without earlier versions of the plugin), every run passed every required check. With the plugin the work took about 1.5 to 2.9 times as long and cost about 1.5 to 2.1 times as much. These trials cannot show whether the plugin improves quality.
 

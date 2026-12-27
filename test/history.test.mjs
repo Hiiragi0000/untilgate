@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { freeze, store } from "../plugin/src/core.mjs";
+import { check, freeze, store } from "../plugin/src/core.mjs";
 import { history } from "../plugin/src/history.mjs";
 
 const node = process.execPath, dir = () => mkdtempSync(join(tmpdir(), "gate-"));
@@ -43,4 +43,25 @@ test("a change that only the user can accept is not worded as failed work, nor a
   // A weakened test passes, so the count of passed checks must not appear. A check that fails as well is not only waiting.
   const w = project(bad); freeze(w.root, w.data); writeFileSync(join(w.root, "exam.mjs"), ""); hook(w); const weak = hook(w).systemMessage; assert.match(weak, wait); assert.doesNotMatch(weak, /\d+ passed/);
   const f = project(bad); freeze(f.root, f.data); rewrite(f, (s) => { s.criteria[0].text = "Next"; }); let last; for (let i = 0; i < 4; i++) last = hook(f); assert.match(last.systemMessage, /^NOT VERIFIED \(failed\)\. This work has not passed/);
+});
+test("checks are not run again for a proposal that changes only the criteria", () => {
+  const p = project(good), log = join(dir(), "log"), file = join(p.root, "quality.json"), runs = () => readFileSync(log, "utf8").length, write = (text, f = (s) => s) => { const s = JSON.parse(readFileSync(file, "utf8")); s.criteria[0].text = text; f(s); writeFileSync(file, JSON.stringify(s)); };
+  assert.equal(spawnSync("git", ["init", "-q"], { cwd: p.root }).status, 0);
+  write("Adds", (s) => { s.criteria.push({ id: "log", text: "Counts its runs", run: [node, "-e", `require("fs").appendFileSync(${JSON.stringify(log)}, "x"); import("./add.mjs").then((m) => process.exit(m.add(1, 1) === 2 ? 0 : 1))`] }); });
+  hook(p, "approve", { prompt: "approve criteria" }); assert.equal(hook(p), null); assert.equal(runs(), 1);
+  // The proposal: sent back once, then shown to the user, without another run.
+  write("Next"); assert.equal(hook(p).decision, "block"); assert.match(hook(p).systemMessage, /No other check failed\. Changed after approval: quality\.json\.[^]*approve criteria again/); assert.equal(runs(), 1);
+  // Broken code beside the proposal is found, and sent back three times as ever.
+  writeFileSync(join(p.root, "add.mjs"), bad); for (let i = 0; i < 3; i++) assert.match(hook(p).reason, new RegExp(`attempt ${i + 1} of 3[^]*log \\[failed\\]`)); assert.match(hook(p).systemMessage, /^NOT VERIFIED \(failed\)\. This work has not passed/); assert.equal(runs(), 5);
+  // A proposal over failed work does not hide the failure.
+  write("Other"); assert.match(hook(p).reason, /log \[failed\]/);
+  // An approval always leads to a real run, and so does going back to the approved text.
+  writeFileSync(join(p.root, "add.mjs"), good); hook(p, "approve", { prompt: "approve criteria again" }); const before = runs(); assert.equal(hook(p), null); assert.equal(runs(), before + 1);
+  const text = readFileSync(file, "utf8"); write("Once more"); hook(p); writeFileSync(file, text); assert.equal(hook(p), null); assert.equal(runs(), before + 2);
+});
+test("a result from another state of the project is not taken over", async () => {
+  const p = project(good), file = join(p.root, "quality.json"); assert.equal(spawnSync("git", ["init", "-q"], { cwd: p.root }).status, 0); freeze(p.root, p.data); assert.equal(hook(p), null);
+  // A run by hand in between leaves its own result. The project then goes back, with a proposal.
+  writeFileSync(join(p.root, "add.mjs"), bad); assert.equal((await check(p.root, p.data)).verdict, "failed"); writeFileSync(join(p.root, "add.mjs"), good);
+  writeFileSync(file, readFileSync(file, "utf8").replace("Adds two numbers", "Next")); assert.doesNotMatch(hook(p).reason, /adds \[failed\]/);
 });

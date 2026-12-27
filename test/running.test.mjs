@@ -82,7 +82,7 @@ test("what a command leaves running is stopped, and does not hold it up", sh, as
   const r = await run({ runs: { tests: ["sh", "-c", `"${node}" server.mjs & sleep 0.5; echo all passed`] } }); assert.equal(r.verdict, "passed", r.said); assert.ok(r.ms < 8000, String(r.ms)); await nothingLeft(r);
 });
 test("a server that a command starts under `timeout`, which gives it a group of its own, is stopped too", { skip: process.platform !== "linux" && "only Linux lists what belongs to a command" }, async () => {
-  const r = await run({ runs: { tests: ["sh", "-c", `timeout 20 "${node}" server.mjs & sleep 0.5; echo all passed`] } }); assert.equal(r.verdict, "passed", r.said); await nothingLeft(r);
+  const r = await run({ runs: { tests: ["sh", "-c", `for i in 1 2 3 4 5 6 7 8; do sleep 20 & done; timeout 20 "${node}" server.mjs & sleep 0.5; echo all passed`] } }); assert.equal(r.verdict, "passed", r.said); await nothingLeft(r);
 });
 test("a check ends at its limit, also when something that left it holds the output", async () => {
   const r = await run({ timeoutMs: 1000, runs: { slow: [node, "-e", `require("child_process").spawn(process.execPath, ["-e", "require('fs').writeFileSync('pid-' + process.pid, ''); setTimeout(() => {}, 15000)"], { detached: true, stdio: "inherit" }).unref(); setInterval(() => {}, 1000)`] } });

@@ -33,7 +33,9 @@ const started = (session) => readdirSync("/proc").filter((p) => { try { const [s
 export function stopTree(child) {
   if (win) return spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true });
   try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); }
-  try { for (const p of started(child.pid)) process.kill(Number(p), "SIGKILL"); } catch { /* it has just ended, or this is not Linux */ }
+  let left = [];
+  try { left = started(child.pid); } catch { /* only Linux has this list */ }
+  for (const p of left) try { process.kill(Number(p), "SIGKILL"); } catch { /* it has just ended */ }
 }
 
 export function lives(pid) {

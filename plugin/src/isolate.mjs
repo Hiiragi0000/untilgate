@@ -36,8 +36,8 @@ const mount = (source, target, more = "") => ["--mount", [`type=bind`, `source=$
 const nearest = (dir) => (existsSync(join(dir, ".git")) ? dir : dirname(dir) === dir ? null : nearest(dirname(dir)));
 function repository(dir) {
   const own = nearest(dir), outer = own && nearest(dirname(own));
-  // A submodule is part of the repository around it. `git add` also lists a repository that only happens to be there, but without .gitmodules.
-  return outer && existsSync(join(outer, ".gitmodules")) && git(outer, "--literal-pathspecs", "ls-files", "--stage", "--", own).stdout?.startsWith("160000 ") ? repository(outer) : own;
+  // A submodule is part of the repository around it. `git add` also lists a repository that only happens to be there, but that one has a .git folder.
+  return outer && existsSync(join(outer, ".gitmodules")) && lstatSync(join(own, ".git")).isFile() && git(outer, "--literal-pathspecs", "ls-files", "--stage", "--", own).stdout?.startsWith("160000 ") ? repository(outer) : own;
 }
 
 // Returns { run, engine, ... } when checks can run in a container without network, otherwise { reason }.

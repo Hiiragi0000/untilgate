@@ -44,5 +44,5 @@ test("a submodule is shown with the repository around it, when there is one", { 
   const side = join(outer, "side"); git(outer, "init", "-q"); git(join(whole, "sub"), "worktree", "add", "-q", side); assert.equal((await shown(side))[0], side);
   writeFileSync(join(app, ".git"), readFileSync(join(whole, "sub", ".git"))); assert.equal((await shown(app))[0], app);
   // `git add` lists any repository it finds, which does not make it a submodule.
-  const own = folder(outer, "own"); git(own, "init", "-q"); git(own, "commit", "-qm", "x", "--allow-empty"); git(outer, "add", "own"); assert.deepEqual(await shown(own), [own, `${own}/.git,readonly`]);
+  writeFileSync(join(outer, ".gitmodules"), ""); const own = folder(outer, "own"); git(own, "init", "-q"); git(own, "commit", "-qm", "x", "--allow-empty"); git(outer, "add", "own"); assert.deepEqual(await shown(own), [own, `${own}/.git,readonly`]);
 });

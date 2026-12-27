@@ -2,8 +2,8 @@ import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "n
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 const uses = /\b(npm|npx|pnpm|pnpx|yarn|bun|bunx|turbo|nx|lerna|wireit)\b|--run\b/;
-// In a file the name alone can be a remark, so there it has to be a call, or a word on its own as in spawn("npm", ["test"]).
-const calls = /["'`](npm|npx|pnpm|pnpx|yarn|bun|bunx)(\.cmd)?["'`]\s*,|\bnpm\s+(-\S+\s+([^-\s]\S*[ \t]+)?)*(run|run-script|test|t|tst|exec|x|start|restart)\b|\b(pnpm|yarn|bun|npx|pnpx|bunx|turbo|nx|lerna|wireit)\s+["']?[\w$-]|\bnode\s+--run\b/;
+// In a file the name can be part of a message, so there it has to be a call, or stand on its own as in spawn("npm", ["test"]) or NPM = npm.
+const calls = /(["'`]|=\s*)(npm|npx|pnpm|pnpx|yarn|bun|bunx)(\.cmd)?(["'`]|\s*$)|\bnpm\s+(-.{0,300}\s)?(run|run-script|test|t|tst|exec|x|start|restart)\b|\b(pnpm|yarn|bun|npx|pnpx|bunx|turbo|nx|lerna|wireit)\s+["']?[\w$-]|\bnode\s+--run\b/m;
 const words = (text) => String(text).split(/[\s"'`;&|()<>=]+/).filter(Boolean);
 const args = (run) => run.flatMap((a) => [a, ...words(a)]); // a file name can hold spaces and brackets
 const isFile = (f) => { try { return statSync(f).isFile(); } catch { return false; } }; // also for a name that is too long, or a folder of another user
@@ -39,7 +39,7 @@ function upwards(root) {
 const RUNNERS = ["jest", "mocha", "ava", "c8", "nyc", "tap", "vitest", "wireit"];
 const runners = (json) => RUNNERS.filter((k) => json[k] !== undefined).map((k) => [k, json[k]]);
 
-const leaves = /(^|[\s"'=/])\.\.([\\/\s"']|$)|\bpnpm\b.*\s(-w|--workspace-root)(\s|$)/;
+const leaves = /(^|[^\w.])\.\.(?![\w.])|--show-toplevel\b|\bpnpm\b.{0,999}\s(-w|--workspace-root)(\s|$)/;
 
 // Every settings file that applies to the watched folders, and the project files it names, with the text that matters.
 export function settings(root, watched) {
@@ -90,25 +90,16 @@ function named(root, run) {
   for (const f of next) if (!found.has(f) && !relative(root, f).startsWith("..") && isFile(f) && statSync(f).size < 1e7) { // more than that is data
     found.add(f);
     const text = joined(read(f)), makes = text.split("\n").filter((l) => /make/i.test(l)).join("\n").replace(/\$[({]MAKE[)}]/g, "");
-    for (const n of new Set(words(text))) if (/\.(sh|bash|mk)$/.test(n)) next.push(resolve(root, n), join(dirname(f), n));
-    // Other folders where it calls make. With a variable there, any word can be one.
-    if (/makefile$/i.test(f)) for (const n of new Set(words(makes.includes("$") ? text : makes))) next.push(...makefiles(join(dirname(f), n)));
+    for (const w of new Set(words(text))) if (/\.(sh|bash|mk)$/.test(w)) { const n = w.replace(/^\$(\w+|\{[^}]*\})/, ""); next.push(join(root, n), join(dirname(f), n)); } // "$DIR/unit.sh" is most often beside it
+    // The folders where it calls make. With a variable there, any word can be one.
+    if (makes && /(makefile|\.(sh|bash|mk))$/i.test(f)) for (const n of new Set(["", ...words(makes.includes("$") ? text : makes)])) next.push(...makefiles(join(root, n)), ...makefiles(join(dirname(f), n)));
   }
   return [...found];
 }
 
-// A way up that starts at the file itself, such as in an import or after `dirname "$0"`.
-const fromHere = /(?:(?:from|import\s*\(?|require\(|URL\()\s*["']|dirname[^,+\n]{0,60}[,+]\s*["'][\\/]?|(?:\$\([^)\n]{0,99}\)|`[^`\n]{0,99}`|\$\{[^}\n]{0,99}\}|\$(?!PWD\b)\w+)["']?(?:[\\/]|(?<=\bcd\s[^\n;&]{0,99})\s{0,9}(?:&&|;|\n)\s{0,9}cd\s+["']?))((?:\.\.(?:[\\/]|["']\s*,\s*["'])?)+)/g;
-
-// What the project files that the commands name do with a package manager, without remarks, and without ways up that stay in the project.
-const calling = (root, spec) => commands(spec).flatMap((r) => named(root, r)).map((f) => {
-  const depth = posix(relative(root, dirname(f))).split("/").filter(Boolean).length;
-  return joined(read(f).replace(/^[ \t]*(#(?!!)|\/\/).*/gm, "")).replace(fromHere, (_, up) => (up.split("..").length - 1 > depth ? " .. " : ""));
-}).filter((t) => calls.test(t));
-
-// What a file can hand to a package manager: the lines that call one, or any word when a line leaves the name open or puts the program in a variable.
-const unnamed = /\b(npm|npx|pnpm|pnpx|yarn|bun|bunx|node\s+--run)\b([^"'`]{0,999}\{\w*\}|.{0,999}([$%+]|\brun(-script)?\s*$)|(\.cmd)?["'`]?\s*($|[,;:](?!\s*\[?\s*((?<q>["'])[^"'\]]*\k<q>[\s,]*)*\])))/;
-const handed = (text) => { const lines = text.split(/\r?\n/); return lines.some((l) => unnamed.test(l)) ? text : lines.filter((l) => calls.test(l)).join("\n"); };
+// The project files that the commands name and that use a package manager, without remarks.
+// Which script such a file runs, and in which folder, is not worked out: any word in it can be a script, and any ".." a way out of the project.
+const calling = (root, spec) => commands(spec).flatMap((r) => named(root, r)).map((f) => joined(read(f).replace(/^[ \t]*(#(?!!)|\/\/).*/gm, ""))).filter((t) => calls.test(t));
 
 // The package scripts that the commands lead to, and those that npm runs before and after them. `npm t` is `npm test`.
 function reached(texts, files) {
@@ -140,8 +131,11 @@ export function packages(root, spec) {
     if (to) found.add(join(resolve(root, to), "package.json"));
   }
   for (const f of nested(root)) if (scriptsOf(f) !== "none" || runners(parsed(f)).length) found.add(f);
+  const asked = [...runs.map((r) => r.join(" ")), ...texts];
+  // A folder that gets its package.json with the work.
+  for (const t of asked) for (const [, to] of t.matchAll(/(?:\bcd|--prefix|--dir|--cwd|-C)[\s=]+["']?(\w[\w./-]*)/g)) found.add(join(root, to, "package.json"));
   // A check that leaves its folder, or asks for the root of the workspace, can run the scripts above it.
-  const asked = [...runs.map((r) => r.join(" ")), ...texts], sure = [...asked, ...reached(asked, found).map(([, body]) => body)];
+  const sure = [...asked, ...reached(asked, found).map(([, body]) => body)];
   const all = sure.some((t) => open.test(t) || installs.test(t)) ? [...found].flatMap((f) => entriesOf(f).map(([, body]) => String(body))) : [];
   if ([...sure, ...all].some((t) => leaves.test(t))) for (const d of upwards(root)) if (existsSync(join(d, "package.json"))) found.add(join(d, "package.json"));
   return Object.fromEntries([...found].map((f) => [posix(relative(root, f)), entriesOf(f).map(([name]) => name)]).sort(([a], [b]) => (a < b ? -1 : 1)));
@@ -166,8 +160,8 @@ export function harmless(root, spec, watched) {
   for (const p of Object.keys(watched)) texts.push(...entriesOf(join(root, p)).filter(([name]) => watched[p].includes(name)).map(([, body]) => String(body)));
   const known = new Set(Object.values(watched).flat());
   if (texts.some((t) => open.test(t))) return () => () => false;
-  texts.push(...calling(root, spec).map(handed));
-  const reached = (name) => automatic.test(name) || known.has(name) || texts.some((t) => mentions(t, name) || (/^(start|stop)$/.test(name) && mentions(t, "restart")));
+  texts.push(...calling(root, spec));
+  const reached = (name) => automatic.test(name) || known.has(name) || texts.some((t) => name.split(":").every((n) => mentions(t, n)) || (/^(start|stop)$/.test(name) && mentions(t, "restart")));
   return (p) => (name) => !watched[p].includes(name) && !reached(name) && !reached(name.replace(/^(pre|post)/, ""));
 }
 

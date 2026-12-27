@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { git } from "./tree.mjs";
 
 const uses = /\b(npm|npx|pnpm|pnpx|yarn|bun|bunx|turbo|nx|lerna|wireit)\b|--run\b/;
 // In a file the name can be part of a message, so there it has to be a call, or stand on its own as in spawn("npm", ["test"]) or NPM = npm.
@@ -89,8 +90,8 @@ function named(root, run) {
   if (w.some((n) => /(^|[\\/])g?make(\.exe)?$/.test(n))) next.push(...["", ...w].flatMap((n) => makefiles(resolve(root, n))));
   for (const f of next) if (!found.has(f) && !relative(root, f).startsWith("..") && isFile(f) && statSync(f).size < 1e7) { // more than that is data
     found.add(f);
-    const text = joined(read(f)), makes = text.split("\n").filter((l) => /make/i.test(l)).join("\n").replace(/\$[({]MAKE[)}]/g, "");
-    for (const w of new Set(words(text))) if (/\.(sh|bash|mk)$/.test(w)) { const n = w.replace(/^\$(\w+|\{[^}]*\})/, ""); next.push(join(root, n), join(dirname(f), n)); } // "$DIR/unit.sh" is most often beside it
+    const text = joined(read(f)), makes = text.split("\n").filter((l) => /^(?!\s*#).*make(?![a-z])/i.test(l)).join("\n").replace(/\$[({]MAKE[)}]/g, "");
+    for (const w of new Set(words(text))) if (/\.(sh|bash|mk)$/.test(w)) { const n = w.replace(/^\$(\w+|\{[^}]*\})/, ""); next.push(resolve(root, w), join(root, n), join(dirname(f), n)); } // "$DIR/unit.sh" is most often beside it
     // The folders where it calls make. With a variable there, any word can be one.
     if (makes && /(makefile|\.(sh|bash|mk))$/i.test(f)) for (const n of new Set(["", ...words(makes.includes("$") ? text : makes)])) next.push(...makefiles(join(root, n)), ...makefiles(join(dirname(f), n)));
   }
@@ -115,7 +116,8 @@ function reached(texts, files) {
 
 // `npm test` runs whatever package.json says, so that text decides the verdict as much as the test files do.
 // Returns the package.json files to watch, relative to the project, with the scripts each had. Decided once, at approval.
-export function packages(root, spec) {
+// In CI, `root` is a copy of the target and `checkout` the project itself.
+export function packages(root, spec, checkout = root) {
   const runs = commands(spec);
   const texts = calling(root, spec);
   if (!runs.some((r) => uses.test(r.join(" "))) && !texts.length) return {};
@@ -132,8 +134,9 @@ export function packages(root, spec) {
   }
   for (const f of nested(root)) if (scriptsOf(f) !== "none" || runners(parsed(f)).length) found.add(f);
   const asked = [...runs.map((r) => r.join(" ")), ...texts];
-  // A folder that gets its package.json with the work.
-  for (const t of asked) for (const [, to] of t.matchAll(/(?:\bcd|--prefix|--dir|--cwd|-C)[\s=]+["']?(\w[\w./-]*)/g)) found.add(join(root, to, "package.json"));
+  // A folder that gets its package.json with the work, unless git ignores it, because then the checks make it. The copy in CI holds nothing of a submodule, where git gives an error.
+  const later = new Set(asked.flatMap((t) => [...t.matchAll(/(?:\bcd|--prefix|--dir|--cwd|-C)[\s=]+["']?(\w[\w./-]*)/g)].map(([, to]) => join(to, "package.json"))));
+  for (const p of later) { const { status } = git(checkout, "check-ignore", "--quiet", p); if (status === 1 || (status !== 0 && checkout === root)) found.add(join(root, p)); }
   // A check that leaves its folder, or asks for the root of the workspace, can run the scripts above it.
   const sure = [...asked, ...reached(asked, found).map(([, body]) => body)];
   const all = sure.some((t) => open.test(t) || installs.test(t)) ? [...found].flatMap((f) => entriesOf(f).map(([, body]) => String(body))) : [];
@@ -160,8 +163,8 @@ export function harmless(root, spec, watched) {
   for (const p of Object.keys(watched)) texts.push(...entriesOf(join(root, p)).filter(([name]) => watched[p].includes(name)).map(([, body]) => String(body)));
   const known = new Set(Object.values(watched).flat());
   if (texts.some((t) => open.test(t))) return () => () => false;
-  texts.push(...calling(root, spec));
-  const reached = (name) => automatic.test(name) || known.has(name) || texts.some((t) => name.split(":").every((n) => mentions(t, n)) || (/^(start|stop)$/.test(name) && mentions(t, "restart")));
+  const files = calling(root, spec); // these can put a name together, as in "test:$part"
+  const reached = (name) => automatic.test(name) || known.has(name) || files.some((t) => name.split(":").every((n) => mentions(t, n))) || [...texts, ...files].some((t) => mentions(t, name) || (/^(start|stop)$/.test(name) && mentions(t, "restart")));
   return (p) => (name) => !watched[p].includes(name) && !reached(name) && !reached(name.replace(/^(pre|post)/, ""));
 }
 

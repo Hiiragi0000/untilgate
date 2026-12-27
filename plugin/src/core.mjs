@@ -53,10 +53,10 @@ export function approved(frozen) {
 }
 
 // Hash of the criteria, every protected file and the package scripts the checks can run, so weakening a test is as visible as editing the criteria.
-export function fingerprint(root, text, watched) {
+export function fingerprint(root, text, watched, checkout) {
   const spec = parse(text);
   const first = !watched;
-  watched ??= packages(root, spec);
+  watched ??= packages(root, spec, checkout);
   const parts = [["", sha(text)]];
   for (const p of [...(spec.protect ?? [])].sort()) {
     const full = resolve(root, p);

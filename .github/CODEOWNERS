@@ -1,0 +1,3 @@
+# These decide whether a pull request passes, so the owner reviews them.
+/.github/ @Hiiragi0000
+/quality.json @Hiiragi0000

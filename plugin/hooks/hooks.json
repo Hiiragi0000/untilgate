@@ -1,0 +1,53 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/src/approve-hook.mjs"
+            ],
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell|Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/src/guard-hook.mjs"
+            ],
+            "timeout": 10,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/src/stop-hook.mjs"
+            ],
+            "timeout": 600
+          },
+          {
+            "type": "command",
+            "command": "echo `# <#` >/dev/null\nnode -e 0 >/dev/null 2>&1 && exit 0\nfound=; [ -f \"$CLAUDE_PROJECT_DIR/quality.json\" ] && found=1\n[ -f \"$CLAUDE_PLUGIN_DATA/projects.txt\" ] && while IFS= read -r p; do [ \"$p\" = \"$CLAUDE_PROJECT_DIR\" ] && found=1; done < \"$CLAUDE_PLUGIN_DATA/projects.txt\"\n[ \"$found\" ] && echo '{\"systemMessage\":\"NOT VERIFIED: Node.js was not found, so the acceptance checks did not run. Install Node.js 22 or later, then restart Claude Code.\"}'\nexit 0\n#> | Out-Null\nif (Get-Command node -ErrorAction SilentlyContinue) { exit 0 }\nif ((Test-Path ($env:CLAUDE_PROJECT_DIR + '/quality.json')) -or ((Test-Path ($env:CLAUDE_PLUGIN_DATA + '/projects.txt')) -and (@(Get-Content -Encoding UTF8 ($env:CLAUDE_PLUGIN_DATA + '/projects.txt')) -ccontains $env:CLAUDE_PROJECT_DIR))) { @{ systemMessage = 'NOT VERIFIED: Node.js was not found, so the acceptance checks did not run. Install Node.js 22 or later, then restart Claude Code.' } | ConvertTo-Json -Compress }\nexit 0",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "name": "untilgate",
+  "version": "0.0.1",
+  "description": "Prototype: runs agreed acceptance checks before Claude Code may finish, and reports what was not verified.",
+  "author": {
+    "name": "untilgate contributors"
+  },
+  "license": "Apache-2.0",
+  "keywords": [
+    "quality",
+    "verification",
+    "acceptance"
+  ]
+}

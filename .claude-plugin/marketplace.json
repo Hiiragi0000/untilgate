@@ -1,0 +1,6 @@
+{
+  "name": "untilgate",
+  "description": "Early prototype",
+  "owner": { "name": "untilgate contributors" },
+  "plugins": [{ "name": "untilgate", "source": "./plugin", "description": "Checks agreed acceptance criteria before work is called done" }]
+}

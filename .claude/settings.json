@@ -1,0 +1,11 @@
+{
+  "attribution": { "sessionUrl": false },
+  "permissions": {
+    "deny": [
+      "Bash(git push --force*)", "Bash(git push -f*)", "Bash(git push * --force*)", "Bash(git * --hard*)", "Bash(git clean *)",
+      "Bash(npm publish*)", "Bash(gh release *)", "Bash(gh repo edit *)", "Bash(gh repo delete *)", "Bash(gh secret *)",
+      "PowerShell(git push --force*)", "PowerShell(npm publish*)", "PowerShell(gh release *)", "PowerShell(gh repo edit *)", "PowerShell(gh repo delete *)", "PowerShell(gh secret *)",
+      "Read(/.env)", "Read(/.env.*)"
+    ]
+  }
+}

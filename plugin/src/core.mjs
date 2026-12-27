@@ -1,0 +1,143 @@
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, realpathSync, renameSync } from "node:fs";
+import { join, resolve, relative, isAbsolute } from "node:path";
+import { execute } from "./execute.mjs";
+import { isolate } from "./isolate.mjs";
+import { appChecks, evidenceDir, wrongApp } from "./app.mjs";
+import { git } from "./tree.mjs";
+import { harmless, packages, scriptsOf, settings, unprotected } from "./scripts.mjs";
+
+export const FILE = "quality.json";
+const sha = (x) => createHash("sha256").update(x).digest("hex");
+
+export function parse(text) {
+  const spec = JSON.parse(text);
+  const wrong = []; // reported together, so one correction is enough
+  if (spec?.version !== 1) wrong.push("version must be 1");
+  const criteria = Array.isArray(spec?.criteria) ? spec.criteria : [];
+  if (!criteria.length) wrong.push("criteria must be a list with at least one entry");
+  if (spec?.protect !== undefined && !(Array.isArray(spec.protect) && spec.protect.every((p) => typeof p === "string"))) wrong.push("protect must be a list of file paths");
+  // Starts with a letter or digit, so it can never be read as an option of the container command.
+  if (spec?.image !== undefined && !(typeof spec.image === "string" && /^[a-z0-9][\w.\-/:@]*$/i.test(spec.image))) wrong.push("image must be a container image name such as \"node:22\"");
+  const ids = new Set();
+  for (const [i, c] of criteria.entries()) {
+    if (!c || typeof c !== "object") { wrong.push(`criteria[${i}] must be an object`); continue; }
+    const name = typeof c.id === "string" && c.id ? c.id : `criteria[${i}]`;
+    if (name !== c.id || ids.has(c.id)) wrong.push(`${name} needs a unique id`);
+    ids.add(c.id);
+    if (typeof c.text !== "string" || !c.text) wrong.push(`${name} needs text`);
+    const runnable = Array.isArray(c.run) && c.run.length > 0 && c.run.every((s) => typeof s === "string");
+    const files = ["web", "api"].filter((k) => c[k] !== undefined), named = files.every((k) => typeof c[k] === "string" && c[k]);
+    if (runnable + files.length + (c.manual === true) !== 1 || !named) wrong.push(`${name} needs either run (a list such as ["npm", "test"]) or "manual": true, or the file of a check that uses the running app (web for a browser, api for HTTP)`);
+  }
+  const files = criteria.map((c) => c?.web ?? c?.api).filter((f) => typeof f === "string" && f);
+  if (files.length || spec?.app !== undefined) wrong.push(...wrongApp(spec.app));
+  if (wrong.length) throw Error(`${FILE}: ${wrong.join("; ")}`);
+  // Such a file decides the verdict, so it is always protected.
+  return files.length ? { ...spec, protect: [...new Set([...(spec.protect ?? []), ...files])] } : spec;
+}
+
+// Hash of the criteria, every protected file and the package scripts the checks can run, so weakening a test is as visible as editing the criteria.
+export function fingerprint(root, text, watched) {
+  const spec = parse(text);
+  watched ??= packages(root, spec);
+  const parts = [["", sha(text)]];
+  for (const p of [...(spec.protect ?? [])].sort()) {
+    const full = resolve(root, p);
+    const rel = relative(root, full);
+    if (rel.startsWith("..") || isAbsolute(rel)) throw Error(`${FILE}: protect path leaves the project: ${p}`);
+    parts.push([rel, existsSync(full) ? sha(readFileSync(full)) : "missing"]);
+  }
+  const skip = harmless(root, spec, watched);
+  for (const p of Object.keys(watched)) parts.push([`${p} scripts`, sha(scriptsOf(join(root, p), skip(p)))]);
+  for (const [name, text] of settings(root, watched)) parts.push([name, sha(text)]);
+  return { digest: sha(JSON.stringify(parts)), parts, watched };
+}
+
+export function store(root, data) {
+  const dir = join(data, sha(realpathSync(root)).slice(0, 24));
+  mkdirSync(dir, { recursive: true });
+  const at = (n) => join(dir, n);
+  return {
+    path: at,
+    read: (n) => (existsSync(at(n)) ? JSON.parse(readFileSync(at(n), "utf8")) : null),
+    write: (n, v) => { writeFileSync(at(n + ".tmp"), JSON.stringify(v, null, 2)); renameSync(at(n + ".tmp"), at(n)); },
+  };
+}
+
+export function freeze(root, data, { replace = false } = {}) {
+  const s = store(root, data);
+  if (s.read("frozen.json") && !replace) throw Error("criteria are already approved. To approve the current version, send `approve criteria again` (on the command line: freeze --replace)");
+  const text = readFileSync(join(root, FILE), "utf8");
+  const frozen = { text, ...fingerprint(root, text), at: new Date().toISOString() };
+  s.write("frozen.json", frozen);
+  s.write("attempts.json", { count: 0 });
+  return { ...frozen, unprotected: unprotected(root, parse(text), frozen.watched) };
+}
+
+export const describe = (r) => (r.isolated ? `Isolation: ${r.isolation.engine} container without network, image ${r.isolation.image}.` : `Isolation: none (${r.isolation.reason}).`);
+
+// "unverified" means nothing failed and only a person can settle the rest. Never worded as a pass of the whole.
+export function open({ verdict, checks }) {
+  if (verdict !== "unverified") return "This work has not passed its acceptance checks.";
+  const people = checks.filter((c) => c.verdict === "unverified").length, automated = checks.length - people;
+  return `${automated ? `Automated checks: all ${automated} passed. ` : ""}Waiting for a person to check: ${people}.`;
+}
+
+// passed | failed | blocked (environment) | unverified (needs a person). Only "passed" counts as done.
+export async function check(root, data) {
+  const s = store(root, data);
+  const frozen = s.read("frozen.json");
+  if (!frozen) return null;
+  const head = git(root, "rev-parse", "--verify", "HEAD"), state = git(root, "status", "--porcelain");
+  const version = head.status === 0 && state.status === 0 ? { commit: head.stdout.trim(), modified: state.stdout !== "" } : {};
+  const result = { ...(await judge(root, frozen, { evidence: s.path("evidence") })), evidence: { source: "local", ...version } };
+  s.write("last.json", result);
+  return result;
+}
+
+// Judges the project against an approved copy the caller already holds, and stores nothing.
+const again = "Changed after approval: %. If the change is intended, the user can accept it by sending `approve criteria again`.";
+export async function judge(root, frozen, { notice = again, evidence }) {
+  const spec = parse(frozen.text);
+  const result = { version: 1, criteria: frozen.digest, isolated: false, isolation: { reason: "no check ran" }, checks: [], started: new Date().toISOString() };
+  const path = join(root, FILE);
+  const unchanged = () => {
+    let now;
+    try { now = fingerprint(root, existsSync(path) ? readFileSync(path, "utf8") : "", frozen.watched); } catch { now = { digest: "invalid", parts: [] }; }
+    if (now.digest === frozen.digest) return true;
+    result.changed = now.digest;
+    const old = new Map(frozen.parts);
+    // Compared by the approved list, so a proposal that drops a file from its own list still has that file named.
+    try { now = fingerprint(root, frozen.text, frozen.watched); } catch { now = { parts: [] }; }
+    const same = existsSync(path) && readFileSync(path, "utf8") === frozen.text;
+    const changed = [...(same ? [] : [FILE]), ...now.parts.filter(([p, h]) => old.get(p) !== h).map(([p]) => p)];
+    result.checks.push({ id: "criteria-unchanged", verdict: "failed", detail: notice.replace("%", () => changed.join(", ") || FILE) });
+    return false;
+  };
+  const intact = unchanged();
+  // Isolation is used when it can be and never required, so the result always says which it was.
+  const box = !spec.criteria.some((c) => c.run) ? null : spec.image ? await isolate(root, spec.image) : { reason: `${FILE} names no image` };
+  if (box) { const { run, ...how } = box; result.isolated = !!run; result.isolation = how; }
+  const live = spec.criteria.some((c) => c.web ?? c.api);
+  if (live) { result.isolated = false; result.isolation = { reason: "checks of the running app run directly on this machine" }; }
+  const one = async (c) => {
+    if (c.manual) return { id: c.id, text: c.text, verdict: "unverified", detail: "Needs a person" };
+    const start = Date.now();
+    const r = await (box.run ? box.run(c.run, c.timeoutMs ?? 60000) : execute(c.run, root, c.timeoutMs ?? 60000));
+    const verdict = !r.launch ? "blocked" : r.code === 0 && !r.timedOut ? "passed" : "failed";
+    return { id: c.id, text: c.text, verdict, run: c.run, code: r.code ?? null, timedOut: !!r.timedOut, ms: Date.now() - start, detail: r.out.trim() };
+  };
+  // Checks share one working folder, so only those declared independent run side by side.
+  const own = spec.criteria.filter((c) => !c.web && !c.api), together = own.filter((c) => c.independent), rest = own.filter((c) => !c.independent), found = new Map();
+  const worker = async () => { for (let c; (c = together.shift()); ) found.set(c.id, await one(c)); };
+  await Promise.all([worker(), worker(), worker()]);
+  for (const c of rest) found.set(c.id, await one(c));
+  if (live) for (const r of await appChecks(root, spec, evidenceDir(evidence, result.started))) found.set(r.id, r);
+  result.checks.push(...spec.criteria.map((c) => found.get(c.id)));
+  // A check, or something running beside it, may have rewritten what the verdict rests on.
+  if (intact) unchanged();
+  const has = (v) => result.checks.some((c) => c.verdict === v);
+  result.verdict = has("failed") ? "failed" : has("blocked") ? "blocked" : has("unverified") ? "unverified" : "passed";
+  return result;
+}

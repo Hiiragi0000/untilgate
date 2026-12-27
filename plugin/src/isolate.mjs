@@ -1,0 +1,82 @@
+import { execFile, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdtempSync, realpathSync, rmdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, join, posix, relative, resolve, sep } from "node:path";
+import { execute, running } from "./execute.mjs";
+import { git } from "./tree.mjs";
+
+const win = process.platform === "win32";
+// Never started from the project folder, where Windows would also look for a docker.exe.
+const ask = (cmd, args, timeout = 6000) => new Promise((done) => execFile(cmd, args, { cwd: homedir(), timeout, windowsHide: true, encoding: "utf8" },
+  (e, out, err) => done({ ok: !e, missing: e?.code === "ENOENT", out: out.trim(), why: e?.killed ? "no answer" : (err.trim().split("\n").pop() || e?.message) })));
+
+// Docker's template fails on Podman and the reverse, so an alias such as podman-docker is not mistaken for the other.
+const engines = {
+  docker: { info: "{{.ServerVersion}} {{json .SecurityOptions}}", rootless: /name=rootless/, user: () => [] }, // root inside is the user outside
+  podman: { info: "{{.Version.Version}} rootless={{.Host.Security.Rootless}}", rootless: /rootless=true/, user: () => ["--userns=keep-id"] },
+};
+
+// The first engine that answers and already holds the image. Nothing is downloaded: the caller says what is missing.
+export async function findEngine(image) {
+  const why = [];
+  for (const [engine, { info, rootless }] of Object.entries(engines)) {
+    const i = await ask(engine, ["info", "--format", info]);
+    if (!i.ok || !i.out) { why.push(`${engine}: ${i.missing ? "not installed" : i.why || "not running"}`); continue; }
+    const found = await ask(engine, ["image", "inspect", "--format", "{{.Id}}", image]);
+    if (found.ok && found.out) return { engine, version: i.out.split(" ")[0], rootless: rootless.test(i.out), image, imageId: found.out };
+    why.push(`${engine}: image ${image} is not on this machine`);
+  }
+  return { reason: why.join("; ") };
+}
+
+const mount = (source, target, more = "") => ["--mount", [`type=bind`, `source=${source}`, `target=${target}`].map((f) => (/[",]/.test(f) ? `"${f.replaceAll('"', '""')}"` : f)).join(",") + more];
+
+// Returns { run, engine, ... } when checks can run in a container without network, otherwise { reason }.
+export async function isolate(root, image) {
+  const found = await findEngine(image);
+  if (found.reason) return found;
+  const { engine } = found;
+  const real = realpathSync(root);
+  // Checks may use code elsewhere in the same repository, as they can without a container.
+  const line = (...a) => { const r = git(real, ...a); return r.status === 0 ? r.stdout.replace(/\r?\n$/, "") : ""; };
+  const top = resolve(line("rev-parse", "--show-superproject-working-tree") || line("rev-parse", "--show-toplevel") || real);
+  const base = relative(top, real).startsWith("..") ? real : top;
+  // The same path inside and outside keeps absolute paths in the project working. Windows paths have no equivalent.
+  const at = win ? "/work" : base;
+  const inside = (p) => (win ? posix.join(at, relative(base, p).split(sep).join("/")) : p);
+  const user = found.rootless ? engines[engine].user() : process.getuid ? ["--user", `${process.getuid()}:${process.getgid()}`, ...(process.getuid() ? ["--env", "HOME=/tmp"] : [])] : [];
+  const flags = ["--pull=never", "--network=none", "--init", "--security-opt=no-new-privileges", "--security-opt=label=disable", ...user, ...mount(base, at), `--workdir=${inside(real)}`];
+  // Git on this machine obeys what is in here, so a check must not be able to write it.
+  if (existsSync(join(base, ".git"))) flags.push(...mount(join(base, ".git"), posix.join(at, ".git"), ",readonly"));
+
+  async function run([cmd, ...args], timeout, extra = []) {
+    if (!cmd) return { launch: false, out: "The command is empty" };
+    const name = `gate-${randomUUID()}`, stop = () => spawnSync(engine, ["rm", "--force", "--volumes", name], { cwd: homedir(), timeout: 20000, windowsHide: true });
+    running.add(stop);
+    try {
+      // The image's own entrypoint could replace or reinterpret the approved command.
+      const made = await ask(engine, ["create", `--name=${name}`, ...flags, ...extra, `--entrypoint=${cmd}`, found.imageId, ...args], 60000);
+      if (!made.ok) return { launch: false, out: `${engine} could not create the container: ${made.why}` };
+      const r = await execute([engine, "start", "--attach", name], homedir(), timeout);
+      if (!r.launch || r.timedOut) return r;
+      // Docker's init exits with 127 or 126 when the command cannot start, Podman's with 1, so the code alone does not tell.
+      if (r.code && /^\s*(\[FATAL tini \(\d+\)\] exec |ERROR \(catatonit:\d+\): failed to exec )/.test(r.out)) return { launch: false, out: `${cmd} could not start in image ${image}: ${r.out.trim()}` };
+      // The client's exit code is only believed when the engine agrees that the container ended with it.
+      const state = await ask(engine, ["container", "inspect", "--format", "{{.State.Status}} {{.State.ExitCode}}", name], 30000);
+      if (!["exited", "stopped"].some((s) => state.out === `${s} ${r.code}`)) return { launch: false, out: `${engine} did not finish the check (${state.out || state.why}): ${r.out}` };
+      return r;
+    } finally { running.delete(stop); await ask(engine, ["rm", "--force", "--volumes", name], 30000); }
+  }
+
+  // An engine on another machine, or in a virtual machine without this folder, would check different files.
+  // A folder that did not exist until now can only be mounted by an engine that sees this one.
+  let fresh;
+  try {
+    fresh = mkdtempSync(join(real, ".gate-"));
+    const r = await run(["true"], 60000, mount(fresh, `/${basename(fresh)}`, ",readonly"));
+    if (!r.launch && !/could not start in image/.test(r.out)) return { reason: r.out };
+    if (r.timedOut) return { reason: `${engine}: a container did not start in time` };
+  } catch (e) { return { reason: e.message }; } finally { if (fresh) rmdirSync(fresh); }
+  return { ...found, run };
+}

@@ -1,0 +1,10 @@
+{
+  "name": "untilgate",
+  "version": "0.0.1",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": { "untilgate": "app/main.mjs" },
+  "engines": { "node": ">=22" },
+  "scripts": { "test": "node --test", "validate": "claude plugin validate --strict . && claude plugin validate --strict ./plugin" }
+}

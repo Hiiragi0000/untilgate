@@ -1,0 +1,26 @@
+# Judges a pull request by the criteria of the branch it goes into.
+# The gate program comes from the default branch and the criteria from the target branch, so a pull request cannot relax those.
+# It can still edit this file. Review every change to .github/ by hand before merging.
+# It runs the pull request's code: never give this job a secret or more than read access.
+name: criteria
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited] # edited: the target branch may have changed
+permissions: { contents: read }
+concurrency: { group: "criteria-${{ github.event.pull_request.number }}", cancel-in-progress: true }
+jobs:
+  criteria:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { path: gate, ref: "${{ github.event.repository.default_branch }}", persist-credentials: false }
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { path: proposal, ref: "refs/pull/${{ github.event.pull_request.number }}/merge", fetch-depth: 2, persist-credentials: false }
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with: { node-version: "24" }
+      - working-directory: proposal
+        env: { HEAD_SHA: "${{ github.event.pull_request.head.sha }}" }
+        run: |
+          if [ "$(git rev-parse HEAD^2)" != "$HEAD_SHA" ]; then echo "GitHub has not merged the latest commit yet, or it conflicts with the target. Run this again after that."; exit 1; fi
+          node "$GITHUB_WORKSPACE/gate/plugin/src/cli.mjs" check --base HEAD^1

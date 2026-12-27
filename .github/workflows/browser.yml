@@ -1,0 +1,21 @@
+# Tests the checks that use a real browser.
+name: browser
+on:
+  push: { branches: [main], paths: ["plugin/src/**", "test/web.test.mjs", ".github/workflows/browser.yml"] }
+  pull_request: { paths: ["plugin/src/**", "test/web.test.mjs", ".github/workflows/browser.yml"] }
+  workflow_dispatch:
+permissions: { contents: read }
+concurrency: { group: "browser-${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  web:
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-latest, windows-latest, macos-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with: { node-version: "24" }
+      - run: npm install --no-save --no-package-lock playwright@1.63.0
+      - run: npx playwright install --with-deps chromium
+      - run: node --test test/web.test.mjs

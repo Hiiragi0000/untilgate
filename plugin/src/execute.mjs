@@ -1,0 +1,50 @@
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { delimiter, extname, isAbsolute, join, resolve } from "node:path";
+
+const win = process.platform === "win32";
+
+// npm, pnpm and similar tools are .cmd files on Windows, which Node will not start directly.
+export function locate(cmd, cwd) {
+  const exts = !win || extname(cmd) ? [""] : (process.env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";");
+  const dirs = isAbsolute(cmd) || /[\\/]/.test(cmd) ? [null] : (process.env.PATH ?? "").split(delimiter).filter(Boolean);
+  for (const d of dirs) for (const e of exts) {
+    const p = d === null ? resolve(cwd, cmd + e) : join(d, cmd + e);
+    if (existsSync(p)) return p;
+  }
+  return null;
+}
+const meta = /([()\][%!^"`<>&|;, *?])/g;
+const quote = (a) => `"${a.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, "$1$1")}"`.replace(meta, "^$1").replace(meta, "^$1");
+
+export function start([cmd, ...args], base) {
+  if (!win) return spawn(cmd, args, base);
+  const file = locate(cmd, base.cwd);
+  if (!file || !/\.(cmd|bat)$/i.test(file)) return spawn(file ?? cmd, args, base);
+  if (args.some((a) => /[\r\n]/.test(a))) throw Error("line breaks cannot be passed to a .cmd file");
+  const line = [file.replace(meta, "^$1"), ...args.map(quote)].join(" ");
+  return spawn(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", `"${line}"`], { ...base, windowsVerbatimArguments: true });
+}
+
+// Test runners start children of their own; stopping only the parent would leave them running and the pipes open.
+export function stopTree(child) {
+  if (win) spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true });
+  else try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); }
+}
+
+// What to stop when the caller itself has to end before its checks do.
+export const running = new Set();
+export const stopAll = () => { for (const stop of running) try { stop(); } catch { /* already gone */ } };
+
+export function execute(run, cwd, timeout) {
+  return new Promise((done) => {
+    let out = "", timedOut = false, child;
+    try { child = start(run, { cwd, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: !win }); } catch (e) { return done({ launch: false, out: e.message }); }
+    const add = (b) => { out = (out + b).slice(-4000); };
+    child.stdout.on("data", add); child.stderr.on("data", add);
+    const stop = () => stopTree(child), t = setTimeout(() => { timedOut = true; stop(); }, timeout);
+    running.add(stop);
+    child.on("error", (e) => { running.delete(stop); clearTimeout(t); done({ launch: false, out: e.message }); });
+    child.on("close", (code) => { running.delete(stop); clearTimeout(t); done({ launch: true, code, timedOut, out }); });
+  });
+}

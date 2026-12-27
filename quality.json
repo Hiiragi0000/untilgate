@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "protect": ["test/gate.test.mjs", "test/isolate.test.mjs", "test/target.test.mjs"],
+  "criteria": [
+    { "id": "tests", "text": "Every automated test passes", "run": ["npm", "test"], "timeoutMs": 300000 }
+  ]
+}

@@ -51,4 +51,8 @@ test("a check that never asks the app does not pass, and any HTTP client counts"
     http: `import { get } from "node:http"; export default ({ url }) => new Promise((ok, no) => get(url, (r) => { r.resume(); r.on("end", ok); }).on("error", no));` } });
   assert.deepEqual(r.checks.map((c) => c.verdict), ["failed", "failed", "failed", "passed"], JSON.stringify(r.checks)); assert.match(r.idle.detail, /never got an answer/);
 });
+test("the example in the README notices, on a later run, that saving broke", { skip: process.platform === "win32" && "Windows cannot ask a program to end" }, async () => {
+  const kept = /```js\r?\n\/\/ checks\/kept\.mjs\r?\n([^]*?)```/.exec(readFileSync(new URL("../README.md", import.meta.url), "utf8"))[1], p = project({ use: [], own: { kept } });
+  for (const [broken, want] of [["", "passed"], ["", "passed"], ["memory", "failed"]]) { writeFileSync(join(p.root, "server.mjs"), server(broken)); const r = await check(p.root, p.data); assert.equal(r.verdict, want, JSON.stringify(r.checks)); }
+});
 test("a criterion names one kind of check", () => { const p = (c) => () => parse(JSON.stringify({ version: 1, app: { start: ["x"] }, criteria: [{ id: "a", text: "a", ...c }] })); assert.throws(p({ web: "a.mjs", api: "a.mjs" }), /needs either/); assert.throws(p({ api: 1 }), /needs either/); p({ api: "a.mjs" })(); });

@@ -13,11 +13,11 @@
 | blocked | 環境の問題で検査できなかった |
 | unverified | 人の確認が残っている |
 
-完了と扱うのは `passed` だけです。
+完了と扱うのは `passed` だけです。検査は1つにつき60秒までです。もっとかかる検査には、その条件に `"timeoutMs"`（ミリ秒）を書いてください。
 
 ## 試す
 
-Node.js 22以降と、サインイン済みのClaude Code（2.1.275以降）が必要です。Claude Codeで次を送ると導入できます。
+Node.js 22以降と、サインイン済みのClaude Code（2.1.275以降）が必要です。Node.jsが見つからない間は、プラグインを有効にしていると、Claude Codeがすべての編集とコマンドを拒否します。Claude Codeで次を送ると導入できます。
 
     /plugin install untilgate --marketplace Hiiragi0000/untilgate
 
@@ -30,6 +30,8 @@ Node.js 22以降と、サインイン済みのClaude Code（2.1.275以降）が�
     node path/to/app/main.mjs start "作りたいもの"
     node path/to/app/main.mjs resume
     node path/to/app/main.mjs status
+
+アプリに表示されるのは、アプリから開いた会話だけです。導入したプラグインの記録は表示されません。`status` が `passed` と示すのは、gitで管理しているプロジェクトだけです。
 
 目的と判定の記録は、このPCのClaude Codeのプラグイン用フォルダに残ります。`export` で書き出したファイルには目的と条件が入るので、人に渡す前に中身を確かめてください。
 

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { awaitsApproval, check, describe, open, parse, store } from "./core.mjs";
+import { awaitsApproval, check, describe, FILE, open, parse, store } from "./core.mjs";
 import { stopAll } from "./execute.mjs";
 import { record } from "./history.mjs";
 import { treeId } from "./tree.mjs";
@@ -24,9 +24,12 @@ try {
   const seen = s.read("seen.json");
   // Claude stops after every reply, so skip work whose outcome is already known. The command line and CI always run.
   const known = tree && seen?.tree === tree && seen.criteria === frozen.digest;
+  // The send-back before this one ended here, as it would have after another check with the same outcome.
+  if (known && seen.sentBack) { s.write("attempts.json", { ...s.read("attempts.json"), count: 0 }); s.write("seen.json", { ...seen, sentBack: undefined }); }
   if (known && seen.verdict !== "passed") say({ systemMessage: `NOT VERIFIED (${seen.verdict}). ${seen.open ? `${seen.open} ` : ""}Nothing has changed since the last check.` });
   if (frozen && !known) {
-    const r = await check(root, data);
+    const rest = tree && treeId(root, FILE);
+    const r = await check(root, data, { settled: rest && seen?.rest === rest && seen.started });
     const lines = r.checks.filter((c) => c.verdict !== "passed").map((c) => `- ${c.id} [${c.verdict}] ${c.text ?? ""}\n${c.detail}`.trim());
     lines.push(describe(r));
     const before = s.read("attempts.json");
@@ -36,7 +39,8 @@ try {
     const again = r.verdict === "failed" && count <= LIMIT && !(waiting && before?.told === waiting);
     const told = r.verdict === "passed" ? undefined : r.changed && again ? r.changed : before?.told;
     // Remember only a settled outcome, and only if the checks left the project as it was.
-    s.write("seen.json", !again && r.verdict !== "blocked" && tree && treeId(root) === tree ? { tree, criteria: frozen.digest, verdict: r.verdict, open: r.verdict === "unverified" || awaitsApproval(r.checks) ? open(r) : undefined } : {});
+    const asks = awaitsApproval(r.checks), detail = asks && r.checks.find((c) => c.verdict === "failed").detail;
+    s.write("seen.json", (!again || asks) && r.verdict !== "blocked" && tree && treeId(root) === tree ? { tree, rest, started: r.started, criteria: frozen.digest, verdict: r.verdict, sentBack: again || undefined, open: asks ? `${open(r)} ${detail}` : r.verdict === "unverified" ? open(r) : undefined } : {});
     if (again) {
       s.write("attempts.json", { count, told });
       say({ decision: "block", reason: `Acceptance checks failed (attempt ${count} of ${LIMIT}). If a check itself is wrong, tell the user instead of working around it.\n${lines.join("\n")}` });

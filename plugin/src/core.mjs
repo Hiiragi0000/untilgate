@@ -91,20 +91,22 @@ export function open({ verdict, checks }) {
 }
 
 // passed | failed | blocked (environment) | unverified (needs a person). Only "passed" counts as done.
-export async function check(root, data) {
+// `settled`: when the result started from which nothing but quality.json differs now.
+export async function check(root, data, { settled } = {}) {
   const s = store(root, data);
   const frozen = s.read("frozen.json");
   if (!frozen) return null;
   const head = git(root, "rev-parse", "--verify", "HEAD"), state = git(root, "status", "--porcelain");
   const version = head.status === 0 && state.status === 0 ? { commit: head.stdout.trim(), modified: state.stdout !== "" } : {};
-  const result = { ...(await judge(root, frozen, { evidence: s.path("evidence") })), evidence: { source: "local", ...version } };
+  const last = settled && s.read("last.json"), prior = last?.started === settled ? last : null;
+  const result = { ...(await judge(root, frozen, { evidence: s.path("evidence"), prior })), evidence: { source: "local", ...version } };
   s.write("last.json", result);
   return result;
 }
 
 // Judges the project against an approved copy the caller already holds, and stores nothing.
 const again = "Changed after approval: %. If the change is intended, the user can accept it by sending `approve criteria again`.";
-export async function judge(root, frozen, { notice = again, evidence }) {
+export async function judge(root, frozen, { notice = again, evidence, prior }) {
   const spec = parse(frozen.text);
   const result = { version: 1, criteria: frozen.digest, isolated: false, isolation: { reason: "no check ran" }, checks: [], started: new Date().toISOString() };
   const path = join(root, FILE);
@@ -124,6 +126,8 @@ export async function judge(root, frozen, { notice = again, evidence }) {
     return false;
   };
   const intact = unchanged();
+  // This cannot pass whatever the checks say, so results that are still true are not worked out again.
+  if (prior?.criteria === frozen.digest && !intact) return { ...result, isolated: prior.isolated, isolation: prior.isolation, checks: [...result.checks, ...prior.checks.filter((c) => c.id !== CHANGED)], verdict: "failed" };
   // Isolation is used when it can be and never required, so the result always says which it was.
   const box = !spec.criteria.some((c) => c.run) ? null : spec.image ? await isolate(root, spec.image) : { reason: `${FILE} names no image` };
   if (box) { const { run, ...how } = box; result.isolated = !!run; result.isolation = how; }

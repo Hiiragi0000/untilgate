@@ -31,7 +31,8 @@ function project({ page = counter(1), checks = { adds: operate }, web = {}, serv
   freeze(root, data); return { root, data, put };
 }
 const verdict = async (p) => { const r = await check(p.root, p.data); return { ...r, first: r.checks[0] }; };
-const gone = async (root) => { const pid = Number(readFileSync(join(root, "pid"), "utf8")); for (let i = 0; i < 40; i++) { try { process.kill(pid, 0); } catch { return true; } await new Promise((r) => setTimeout(r, 50)); } return false; };
+const ended = (pid) => { try { process.kill(pid, 0); return existsSync(`/proc/${pid}/stat`) && /^\d+ \(.*\) Z/s.test(readFileSync(`/proc/${pid}/stat`, "utf8")); } catch { return true; } }; // also when the system has not collected it yet
+const gone = async (root) => { const pid = Number(readFileSync(join(root, "pid"), "utf8")); for (let i = 0; i < 40; i++) { if (ended(pid)) return true; await new Promise((r) => setTimeout(r, 50)); } return false; };
 
 test("a correct page passes and leaves pictures", { skip }, async () => {
   const p = project(), r = await verdict(p); assert.equal(r.verdict, "passed", r.first.detail); assert.equal(r.isolated, false);
@@ -92,4 +93,15 @@ test("running out of time is said aloud, and nothing is left running", async () 
   const p = project({ browser: "stand-in", checks: { opens: `import { writeFileSync } from "node:fs"; export default async ({ page }) => { await page.goto("/"); writeFileSync("reached", ""); await new Promise(() => setInterval(() => {}, 1000)); };` } });
   const r = spawnSync(node, [fileURLToPath(new URL("../plugin/src/stop-hook.mjs", import.meta.url))], { input: "{}", encoding: "utf8", env: { ...process.env, CLAUDE_PLUGIN_DATA: p.data, CLAUDE_PROJECT_DIR: p.root, UNTILGATE_LIMIT_MS: "5000" } });
   assert.equal(r.status, 0, r.stderr); assert.match(JSON.parse(r.stdout).systemMessage, /^NOT VERIFIED: .*did not finish/); assert.ok(existsSync(join(p.root, "reached"))); assert.ok(await gone(p.root), "the app is still running");
+});
+test("a page error that a check throws, or a route it left open, does not decide the next check", { skip }, async () => {
+  const checks = { quiet: `export default async ({ page }) => { page.on("pageerror", (e) => { throw e; }); await page.goto("/"); await page.waitForTimeout(300); };`,
+    loading: `export default async ({ page }) => { await page.route("**/items", async (route) => { await new Promise((r) => setTimeout(r, 1000)); await route.fulfill({ response: await route.fetch() }); }); await page.goto("/items-page"); };`,
+    title: `import assert from "node:assert/strict"; export default async ({ page }) => { await page.goto("/ok"); await page.waitForTimeout(1200); assert.equal(await page.locator("h1").textContent(), "Hi"); };` };
+  const server = app("").replace(`s.end("")`, `s.end(q.url === "/" ? "<script>throw Error('boom')</script>" : q.url === "/items-page" ? "<script>fetch('/items')</script>" : "<h1>Hi</h1>")`);
+  const r = await verdict(project({ server, checks })); assert.equal(r.checks[0].verdict, "failed"); assert.match(r.first.detail, /boom/); assert.equal(r.checks[2].verdict, "passed", r.checks[2].detail);
+});
+test("a picture during a check does not resize the page", { skip }, async () => {
+  const page = `<p style="height:3000px">tall</p><script>addEventListener("resize", () => { document.title = "resized"; })</script>`;
+  const r = await verdict(project({ page, checks: { still: `import assert from "node:assert/strict"; export default async ({ page, shot }) => { await page.goto("/"); await shot("now"); assert.equal(await page.title(), ""); };` } })); assert.equal(r.verdict, "passed", r.first.detail);
 });

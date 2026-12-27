@@ -16,6 +16,7 @@ function project(criteria, files = {}, more = {}) {
 }
 const js = (code, more) => ({ run: [node, "-e", code], ...more });
 const details = async (...criteria) => { const p = project(criteria); freeze(p.root, p.data); return (await check(p.root, p.data)).checks.map((c) => c.detail); };
+const ended = (pid) => { try { process.kill(pid, 0); return existsSync(`/proc/${pid}/stat`) && /^\d+ \(.*\) Z/s.test(readFileSync(`/proc/${pid}/stat`, "utf8")); } catch { return true; } }; // also when the system has not collected it yet
 const git = (root, ...a) => { const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "protocol.file.allow=always", ...a], { cwd: root, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
 // Without optional locks, git status does not write an index either, so what is left behind comes from the command itself.
 const cli = (p, ...args) => spawnSync(node, [at("cli.mjs"), ...args], { cwd: p.root, encoding: "utf8", env: { ...process.env, CLAUDE_PLUGIN_DATA: p.data, RUNNER_TEMP: "", GIT_OPTIONAL_LOCKS: "0" } });
@@ -34,12 +35,12 @@ test("interrupting the command stops its checks", { skip: win && "Windows has no
     const child = spawn(node, [at("cli.mjs"), "check"], { cwd: p.root, stdio: "ignore", env: { ...process.env, CLAUDE_PLUGIN_DATA: p.data } }), over = new Promise((r) => child.on("exit", r)), wait = () => new Promise((r) => setTimeout(r, 25));
     while (!(existsSync(join(p.root, "pid")) && readFileSync(join(p.root, "pid"), "utf8"))) await wait();
     child.kill(signal); assert.equal(await over, 130);
-    const pid = Number(readFileSync(join(p.root, "pid"), "utf8")), gone = () => { try { process.kill(pid, 0); return false; } catch { return true; } }; for (let i = 0; i < 80 && !gone(); i++) await wait(); assert.ok(gone(), signal);
+    const pid = Number(readFileSync(join(p.root, "pid"), "utf8")), gone = () => ended(pid); for (let i = 0; i < 80 && !gone(); i++) await wait(); assert.ok(gone(), signal);
   }
 });
 test("approval says what is locked, and that the rest is not", () => {
   const p = project([{ run: ["npm", "test"] }], { "exam.mjs": "", "package.json": JSON.stringify({ name: "s", scripts: { test: "node --test" } }) }, { protect: ["exam.mjs"] }), said = hook(p, "approve", { prompt: "approve criteria" }).systemMessage;
-  assert.match(said, /Locked: quality\.json, exam\.mjs, the package scripts and package manager settings\. Nothing else is/); assert.doesNotMatch(said, /no scripts yet/);
+  assert.match(said, /Locked: quality\.json, exam\.mjs, the package scripts and the settings of the package manager[^]*Nothing else is/); assert.doesNotMatch(said, /no scripts yet/);
   assert.match(hook(project([{ run: ["npm", "test"] }]), "approve", { prompt: "approve criteria" }).systemMessage, /package\.json has no scripts yet[^]*approve criteria again/);
 });
 test("nearly the right words do not approve, and say so", async () => {

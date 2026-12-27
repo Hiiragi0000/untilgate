@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { CHANGED, describe, FILE, fingerprint, open, parse } from "../plugin/src/core.mjs";
+import { approved, CHANGED, describe, FILE, fingerprint, open } from "../plugin/src/core.mjs";
 import { history } from "../plugin/src/history.mjs";
 import { treeId } from "../plugin/src/tree.mjs";
 import { cases } from "./cases.mjs";
@@ -19,8 +19,10 @@ export function current(root, s) {
   const last = s.read("last.json");
   if (last?.criteria !== frozen.digest) return not("unverified", "nothing has been checked since the approval.", { frozen });
   if (last.verdict !== "passed") return not(last.verdict, `last checked ${time(last.started)}.${last.verdict === "unverified" ? ` ${open(last)}` : ""}`, { frozen, last });
-  const seen = history(s.path("history.jsonl")).findLast((e) => e.event === "checked" && e.started === last.started)?.tree;
-  if (!seen || seen !== treeId(root)) return not("unverified", `passed ${time(last.started)}, but ${seen ? "the project has changed since" : "whether the project has changed since is unknown. That needs a git repository without submodules or other repositories inside it, such as worktrees that git does not ignore"}.`, { frozen, last });
+  const seen = history(s.path("history.jsonl")).findLast((e) => e.event === "checked" && e.started === last.started), id = treeId(root);
+  // Files that the checks write count as a change, or a check could never be seen to alter the project.
+  if (seen?.tree && id && id !== seen.tree && id === seen.after) return not("unverified", `passed ${time(last.started)}, but the checks themselves changed files here. See git status: add new files to .gitignore, and keep the checks from rewriting committed ones.`, { frozen, last });
+  if (!seen?.tree || seen.tree !== id) return not("unverified", `passed ${time(last.started)}, but ${seen?.tree && id ? "the project has changed since" : "whether the project has changed since is unknown. That needs a git repository without submodules or other repositories inside it, such as worktrees that git does not ignore"}.`, { frozen, last });
   return { verdict: "passed", line: `passed ${time(last.started)}, and nothing has changed since.`, frozen, last };
 }
 
@@ -35,7 +37,7 @@ export function statusText(root, s) {
   if (frozen) {
     out.push("", `Criteria approved ${time(frozen.at)}:`);
     const found = new Map(last?.checks.map((c) => [c.id, c.verdict]));
-    for (const c of parse(frozen.text).criteria) out.push(`  [${found.get(c.id) ?? "not checked"}] ${c.id}: ${oneLine(c.text)}`);
+    for (const c of approved(frozen).criteria) out.push(`  [${found.get(c.id) ?? "not checked"}] ${c.id}: ${oneLine(c.text)}`);
     if (last?.checks.some((c) => c.id === CHANGED)) out.push("  [failed] What was approved had changed at that check.");
     if (last) out.push(describe(last));
     const kept = last?.checks.flatMap((c) => c.evidence ?? []) ?? [];

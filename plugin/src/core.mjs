@@ -1,35 +1,44 @@
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync, realpathSync, renameSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, realpathSync, renameSync, statSync } from "node:fs";
 import { join, resolve, relative, isAbsolute } from "node:path";
 import { execute } from "./execute.mjs";
 import { isolate } from "./isolate.mjs";
-import { appChecks, evidenceDir, wrongApp } from "./app.mjs";
-import { git } from "./tree.mjs";
+import { appChecks, evidenceDir, wrongApp, wrongLimit } from "./app.mjs";
+import { git, sha, status } from "./tree.mjs";
 import { harmless, packages, scriptsOf, settings, unprotected } from "./scripts.mjs";
 
 export const FILE = "quality.json";
 export const CHANGED = "criteria-unchanged";
-const sha = (x) => createHash("sha256").update(x).digest("hex");
+
+const KEYS = ["$schema", "version", "protect", "image", "app", "criteria"], EACH = ["id", "text", "run", "web", "api", "manual", "independent", "timeoutMs"];
 
 export function parse(text) {
-  const spec = JSON.parse(text);
+  let spec;
+  try { spec = JSON.parse(text.replace(/^\uFEFF/, "")); } catch (e) { throw Error(`${FILE} is not valid JSON: ${e.message}`); }
   const wrong = []; // reported together, so one correction is enough
+  // A misspelled "protect" would lock nothing, so what is not understood is never ignored.
+  const known = (o, where, keys) => { for (const k of Object.keys(o ?? {})) if (!keys.includes(k)) wrong.push(`${where}${JSON.stringify(k)} is not a known key (known: ${keys.join(", ")})`); };
+  known(spec, "", KEYS);
   if (spec?.version !== 1) wrong.push("version must be 1");
   const criteria = Array.isArray(spec?.criteria) ? spec.criteria : [];
   if (!criteria.length) wrong.push("criteria must be a list with at least one entry");
   if (spec?.protect !== undefined && !(Array.isArray(spec.protect) && spec.protect.every((p) => typeof p === "string"))) wrong.push("protect must be a list of file paths");
+  else for (const p of spec?.protect ?? []) if (/[*?]/.test(p)) wrong.push(`protect takes the paths of single files, not patterns: ${p}`);
   // Starts with a letter or digit, so it can never be read as an option of the container command.
   if (spec?.image !== undefined && !(typeof spec.image === "string" && /^[a-z0-9][\w.\-/:@]*$/i.test(spec.image))) wrong.push("image must be a container image name such as \"node:22\"");
   const ids = new Set();
   for (const [i, c] of criteria.entries()) {
     if (!c || typeof c !== "object") { wrong.push(`criteria[${i}] must be an object`); continue; }
     const name = typeof c.id === "string" && c.id ? c.id : `criteria[${i}]`;
+    known(c, `${name}: `, EACH);
     if (name !== c.id || ids.has(c.id)) wrong.push(`${name} needs a unique id`);
     ids.add(c.id);
     if (typeof c.text !== "string" || !c.text) wrong.push(`${name} needs text`);
     const runnable = Array.isArray(c.run) && c.run.length > 0 && c.run.every((s) => typeof s === "string");
     const files = ["web", "api"].filter((k) => c[k] !== undefined), named = files.every((k) => typeof c[k] === "string" && c[k]);
     if (runnable + files.length + (c.manual === true) !== 1 || !named) wrong.push(`${name} needs either run (a list such as ["npm", "test"]) or "manual": true, or the file of a check that uses the running app (web for a browser, api for HTTP)`);
+    // Handed to the first program as arguments, so the second would never run.
+    if (runnable && c.run.some((s) => ["&&", "||", "|", ">"].includes(s))) wrong.push(`${name}: run is one command, so && || | > do nothing in it. Use a criterion for each command, or ["sh", "-c", "..."]`);
+    if (wrongLimit(c.timeoutMs)) wrong.push(`${name}: ${wrongLimit(c.timeoutMs)}`);
   }
   const files = criteria.map((c) => c?.web ?? c?.api).filter((f) => typeof f === "string" && f);
   if (files.length || spec?.app !== undefined) wrong.push(...wrongApp(spec.app));
@@ -38,16 +47,24 @@ export function parse(text) {
   return files.length ? { ...spec, protect: [...new Set([...(spec.protect ?? []), ...files])] } : spec;
 }
 
+// What was approved with an earlier version may be refused by this one. The mistake is then in the copy, not in the file the person sees.
+export function approved(frozen) {
+  try { return parse(frozen.text); } catch (e) { throw Error(`this version cannot use what was approved (${e.message}). Correct ${FILE}, then send \`approve criteria again\``); }
+}
+
 // Hash of the criteria, every protected file and the package scripts the checks can run, so weakening a test is as visible as editing the criteria.
 export function fingerprint(root, text, watched) {
   const spec = parse(text);
+  const first = !watched;
   watched ??= packages(root, spec);
   const parts = [["", sha(text)]];
   for (const p of [...(spec.protect ?? [])].sort()) {
     const full = resolve(root, p);
     const rel = relative(root, full);
     if (rel.startsWith("..") || isAbsolute(rel)) throw Error(`${FILE}: protect path leaves the project: ${p}`);
-    parts.push([rel, existsSync(full) ? sha(readFileSync(full)) : "missing"]);
+    const folder = existsSync(full) && statSync(full).isDirectory();
+    if (folder && first) throw Error(`${FILE}: protect takes single files, and this is a folder: ${p}`);
+    parts.push([rel, folder ? "a folder" : existsSync(full) ? sha(readFileSync(full)) : "missing"]);
   }
   const skip = harmless(root, spec, watched);
   for (const p of Object.keys(watched)) parts.push([`${p} scripts`, sha(scriptsOf(join(root, p), skip(p)))]);
@@ -96,8 +113,8 @@ export async function check(root, data) {
   const s = store(root, data);
   const frozen = s.read("frozen.json");
   if (!frozen) return null;
-  const head = git(root, "rev-parse", "--verify", "HEAD"), state = git(root, "status", "--porcelain");
-  const version = head.status === 0 && state.status === 0 ? { commit: head.stdout.trim(), modified: state.stdout !== "" } : {};
+  const head = git(root, "rev-parse", "--verify", "HEAD"), state = status(root);
+  const version = head.status === 0 && state.status === 0 ? { commit: head.stdout.trim(), modified: state.modified } : {};
   const result = { ...(await judge(root, frozen, { evidence: s.path("evidence") })), evidence: { source: "local", ...version } };
   s.write("last.json", result);
   return result;
@@ -106,7 +123,7 @@ export async function check(root, data) {
 // Judges the project against an approved copy the caller already holds, and stores nothing.
 const again = "Changed after approval: %. If the change is intended, the user can accept it by sending `approve criteria again`.";
 export async function judge(root, frozen, { notice = again, evidence }) {
-  const spec = parse(frozen.text);
+  const spec = approved(frozen);
   const result = { version: 1, criteria: frozen.digest, isolated: false, isolation: { reason: "no check ran" }, checks: [], started: new Date().toISOString() };
   const path = join(root, FILE);
   const unchanged = (say = notice) => {
@@ -114,11 +131,11 @@ export async function judge(root, frozen, { notice = again, evidence }) {
     try { now = fingerprint(root, existsSync(path) ? readFileSync(path, "utf8") : "", frozen.watched); } catch { now = { digest: "invalid", parts: [] }; }
     if (now.digest === frozen.digest) return true;
     result.changed = now.digest;
-    const old = new Map(frozen.parts);
+    const old = new Map(frozen.parts), all = (parts) => [...new Set([...old.keys(), ...parts.keys()])];
     // Compared by the approved list, so a proposal that drops a file from its own list still has that file named.
-    try { now = fingerprint(root, frozen.text, frozen.watched); } catch { now = { parts: [] }; }
+    try { now = new Map(fingerprint(root, frozen.text, frozen.watched).parts); } catch { now = old; }
     const same = existsSync(path) && readFileSync(path, "utf8") === frozen.text;
-    const differs = now.parts.filter(([p, h]) => old.get(p) !== h).map(([p]) => p), added = differs.filter((p) => old.get(p) === "missing");
+    const differs = all(now).filter((p) => old.get(p) !== now.get(p)), added = differs.filter((p) => old.get(p) === "missing");
     const changed = [...(same ? [] : [FILE]), ...differs.filter((p) => !added.includes(p))].join(", ");
     const what = [changed, added.length ? `new files: ${added.join(", ")}` : ""].filter(Boolean).join("; ");
     result.checks.push({ id: CHANGED, verdict: "failed", detail: say.replace("%", () => what || FILE) });

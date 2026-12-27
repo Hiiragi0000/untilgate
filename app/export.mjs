@@ -14,7 +14,7 @@ export function exportEvidence(root, s, file) {
   const checks = last?.checks.map(({ id, text, verdict, code, timedOut, ms, detail, evidence = [] }) => ({ id, text, verdict, code, timedOut, ms, output: sha(detail ?? ""),
     files: evidence.map((f) => ({ run: basename(dirname(f)), name: basename(f), sha256: existsSync(f) ? sha(readFileSync(f)) : null })) }));
   const body = { format: FORMAT, version: 1, note: NOTE, exported: new Date().toISOString(), project: basename(root), now: { verdict, line },
-    approved: { at: frozen.at, digest: frozen.digest, criteria: JSON.parse(frozen.text) },
+    approved: { at: frozen.at, digest: frozen.digest, criteria: JSON.parse(frozen.text.replace(/^\uFEFF/, "")) },
     result: last ? { started: last.started, verdict: last.verdict, criteria: last.criteria, isolated: last.isolated, isolation: last.isolation, ...last.evidence, checks } : null,
     history: history(s.path("history.jsonl")).map(({ session, ...e }) => e) };
   try { writeFileSync(file, JSON.stringify({ ...body, digest: sha(JSON.stringify(body)) }, null, 2) + "\n", { flag: "wx" }); } catch (e) { throw e.code === "EEXIST" ? Error(`${file} already exists. Choose another name`) : e; }

@@ -2,10 +2,10 @@
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { subscribe } from "node:diagnostics_channel";
 import { createRequire } from "node:module";
-import { createServer } from "node:net";
+import { connect, createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { execute, start, stopTree } from "./execute.mjs";
+import { absent, execute, lives, start, stopTree } from "./execute.mjs";
 
 const { root, app: how, tests, dir, answer } = JSON.parse(readFileSync(process.argv[2], "utf8"));
 const said = { tests: Object.create(null) }, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -15,6 +15,8 @@ class Stop extends Error { constructor(verdict, detail) { super(detail); this.ve
 const within = (ms, work, what) => { let t; return Promise.race([work, new Promise((_, no) => { t = setTimeout(() => no(Error(what)), ms); })]).finally(() => clearTimeout(t)); };
 let why; // the last question went unanswered
 const answers = (url, ms = 2000) => fetch(url, { redirect: "manual", signal: AbortSignal.timeout(Math.round(ms)) }).then((r) => { r.body?.cancel(); return r.status; }, (e) => { why = e.cause?.code ?? e.cause?.message ?? e.message; return 0; });
+// Whether anything listens there, also when it is too slow to answer.
+const held = (url) => new Promise((done) => { const s = connect({ host: new URL(url).hostname.replace(/[[\]]/g, ""), port: portOf(url) }, () => { s.destroy(); done(true); }).on("error", () => done(false)); });
 const freePort = () => new Promise((done, no) => { const s = createServer().on("error", no).listen(0, () => { const { port } = s.address(); s.close(() => done(port)); }); });
 
 function findBrowser() {
@@ -37,11 +39,11 @@ async function launch() {
   const add = (b) => { log = (log + b).slice(-3000); }, end = (stop) => { if (app === mine) ended ??= stop; };
   for (const s of [mine.stdout, mine.stderr]) s.setEncoding("utf8").on("data", add);
   mine.stdin.on("error", () => {});
-  mine.on("error", (e) => end(new Stop("blocked", `The app could not be started: ${text(e)}`)));
+  mine.on("error", (e) => end(new Stop("blocked", `The app could not be started: ${absent(e, how.start[0], root)}`)));
   mine.on("exit", (code, signal) => end(new Stop("failed", `The app ended by itself (${signal ?? `exit code ${code}`}).`)));
   said.pid = mine.pid; save();
   for (const began = Date.now(), until = began + how.timeoutMs; ; await sleep(100)) {
-    const spent = Date.now() - began, status = await answers(url, Math.max(2000, spent / 2)); // a first page can be slow
+    const spent = Date.now() - began, status = await answers(url, Math.max(2000, spent)); // a first page can be slow
     // A front server answers with an error while the server behind it is still starting. An app that always does is left to the checks.
     if (status && (status < 500 || spent > Math.min(10000, how.timeoutMs))) return;
     if (ended) throw ended;
@@ -54,14 +56,14 @@ async function finish() {
   const old = app, over = new Promise((r) => (old.exitCode ?? old.signalCode) !== null ? r() : old.once("exit", r));
   app = undefined;
   // The whole group, because npm can end before the server it started has saved.
-  if (process.platform !== "win32") try { process.kill(-old.pid, "SIGTERM"); for (const until = Date.now() + 5000; Date.now() < until; await sleep(20)) process.kill(-old.pid, 0); } catch { /* everything has ended */ }
+  if (process.platform !== "win32") try { process.kill(-old.pid, "SIGTERM"); for (const until = Date.now() + 5000; Date.now() < until && lives(old.pid);) await sleep(20); } catch { /* everything has ended */ }
   stopTree(old); await within(5000, over, "The app could not be stopped");
 }
 
 // The old copy can be out of reach, such as in a container or a process manager, and must not be taken for the new one.
 async function again() {
   if (app) await finish();
-  for (const until = Date.now() + 10000; await answers(url); await sleep(100)) if (Date.now() > until) throw new Stop("failed", `Something still answers at ${url} after the app was asked to end, so it was not restarted. Start it with a command that ends when it is stopped.`);
+  for (const until = Date.now() + 10000; await held(url); await sleep(100)) if (Date.now() > until) throw new Stop("failed", `Something still answers at ${url} after the app was asked to end, so it was not restarted. Start it with a command that ends when it is stopped.`);
   await launch();
 }
 
@@ -79,6 +81,7 @@ const hostOf = (r) => String(r.socket?.remotePort ?? portOf(`http://${r.getHeade
 hear("http.client.request.start", ({ request: r }) => { r.once("close", () => waiting.delete(r)); ask(r, hostOf(r)); });
 hear("http.client.response.finish", ({ request: r, response }) => got(r, hostOf(r), response.statusCode));
 hear("net.client.socket", ({ socket: s }) => { const mine = asked; if (mine) s.once("connect", () => { if (String(s.remotePort) === mine.port) mine.sockets.push(s); }); });
+const testing = () => process.moduleLoadList?.some((m) => /internal\/test_runner\//.test(m)); // node:test is in use, also by a file that the check imports
 const timers = () => process.getActiveResourcesInfo().filter((n) => n === "Timeout").length;
 
 try {
@@ -90,7 +93,7 @@ try {
   }
   port = String(await freePort()); url = put(how.url);
   // Something left running from before would be tested in place of the current code.
-  if (await answers(url)) throw new Stop("blocked", `Something is already running at ${url}. Stop it, or use {port} in app.url so that a free port is chosen.`);
+  if (await held(url)) throw new Stop("blocked", `Something is already running at ${url}. Stop it, or use {port} in app.url so that a free port is chosen.`);
   await launch();
 
   for (const [i, t] of tests.entries()) {
@@ -100,7 +103,7 @@ try {
     const record = asked = { port: portOf(url), lines: [], sockets: [] };
     // The program's own questions to the new app are not the check's.
     const restart = async () => {
-      if (over) throw Error("The check is over");
+      if (over) throw Error("restart() was called after the check had ended");
       asked = undefined; restarting = again().finally(() => { asked = record; restarting = undefined; });
       await restarting; record.lines.push("(restarted)");
     };
@@ -108,7 +111,8 @@ try {
     const shot = async (name, page = context.pages().at(-1), fullPage = false) => { const to = path(name, "png"); await page.screenshot({ path: to, fullPage, timeout: 10000 }); kept.push(to); };
     const work = async () => {
       const file = resolve(root, t.file);
-      if (/["']node:test["']/.test(readFileSync(file, "utf8"))) throw Error(`${t.file} uses node:test, whose failures are not seen here. Use node:assert, which throws`);
+      const silent = Error(`${t.file} uses node:test, or a file that it imports does, and failures of that are not seen here. Use node:assert, which throws`), before = testing();
+      if (/["']node:test["']/.test(readFileSync(file, "utf8"))) throw silent;
       const run = (await import(pathToFileURL(file).href)).default;
       if (typeof run !== "function") throw Error(`${t.file} must export default a function`);
       if (t.browser) {
@@ -121,6 +125,7 @@ try {
       const more = t.browser ? { page: await context.newPage(), context, shot: (name) => shot(name) } : {};
       await run({ url, restart, ...more });
       if (restarting) throw Error("restart() was not awaited");
+      if (!before && testing()) throw silent;
     };
     try { await within(t.timeoutMs, Promise.race([work(), new Promise((_, no) => { fail = no; })]), `The check did not finish in ${t.timeoutMs} ms`); } catch (e) { wrong = text(e); }
     over = true; fail = undefined; await restarting?.catch(() => {});
@@ -138,7 +143,7 @@ try {
     if (!wrong && waiting.size) wrong = `The check ended while ${waiting.size} of its requests had no answer. Wait for them, or abort them`;
     if (!wrong && process.exitCode) wrong = `The check set the exit code ${process.exitCode}`;
     if (!wrong && !used) wrong = `The check never ${t.browser ? "opened" : "got an answer from"} the app at ${url}${t.browser ? "" : ". Only what the check itself asks is seen, not what another program or a worker does"}`;
-    if (!wrong && ended) wrong = ended.message;
+    if (ended && wrong !== ended.message) wrong = [wrong, ended.message].filter(Boolean).join("\n");
     loose = undefined;
     const detail = [wrong, ...(wrong ? [...notes, ...(t.browser ? [] : lines.slice(-20))] : []), ...(wrong && log.trim() ? [`Output of the app:\n${log.trim().slice(-1000)}`] : []), ...kept.map((f) => `${f.endsWith("png") ? "Screenshot" : "Requests"}: ${f}`)].filter(Boolean).join("\n");
     said.tests[t.id] = { verdict: wrong ? "failed" : "passed", ms: Date.now() - began, detail, notes, evidence: kept }; save();

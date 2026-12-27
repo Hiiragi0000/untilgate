@@ -27,6 +27,13 @@ test("a .git that a check left does not widen what is shown", { skip }, async ()
   plant(app, home); assert.deepEqual(await shown(app), [app, `${app}/.git,readonly`]);
   plant(alone, home); assert.deepEqual(await shown(alone), [alone, `${alone}/.git,readonly`]);
 });
+test("records of a git worktree that a check could replace are not shown", { skip }, async () => {
+  for (const name of ["s/data", "..s/data"]) {
+    const root = dir(), records = folder(root, name), own = folder(records, "worktrees/w"); git(root, "init", "-q", "--bare", records);
+    writeFileSync(join(own, "commondir"), records); writeFileSync(join(own, "HEAD"), "ref: refs/heads/main\n"); writeFileSync(join(own, "gitdir"), join(root, ".git")); writeFileSync(join(root, ".git"), `gitdir: ${own}\n`);
+    assert.deepEqual(await shown(root), [root, `${root}/.git,readonly`]);
+  }
+});
 test("a .git that is a link shows nothing of the folder it names", { skip }, async () => {
   const secret = dir(), root = dir(); symlinkSync(secret, join(root, ".git")); assert.deepEqual(await shown(root), [root]);
 });

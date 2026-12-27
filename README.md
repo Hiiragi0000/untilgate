@@ -73,11 +73,11 @@ export default async ({ url, restart }) => {
 };
 ```
 
-- The app is built and started once for all these checks, on a free port that `app.start` gets as `PORT` and as `{port}`. `app.build` does not get it. It is stopped afterwards. Each `web` check gets a new browser profile. The app uses its usual data: what the checks create stays there, and nothing is reset between checks or runs. So look for something this run made, as above. Otherwise the data of an earlier run can hide that saving is broken.
-- `restart()` works in both kinds. The app is asked to end and gets 5 seconds, except on Windows, where it is ended at once. So it shows what survives a normal restart, not a crash or a power cut. A database or another service has to be started by `app.start`.
-- `app.url` defaults to `http://localhost:{port}/`. `app.timeoutMs` limits the build and the start, 120 seconds each by default.
+- The app is built and started once for all these checks, and started again if a check ended it, on a free port that `app.start` gets as `PORT` and as `{port}`. `app.build` does not get it. It is stopped afterwards. Each `web` check gets a new browser profile. The app uses its usual data: what the checks create stays there, and nothing is reset between checks or runs. So look for something this run made, as above. Otherwise the data of an earlier run can hide that saving is broken.
+- `restart()` works in both kinds. The app is asked to end and gets 5 seconds, except on Windows, where it is ended at once. So it shows what survives a normal restart, not a crash or a power cut. A database or another service has to be started by `app.start`. If something still answers at `app.url` 10 seconds after a restart began, that check and those after it fail. After the last check nobody looks: with `docker run`, add `--init`, or the container can stay.
+- `app.url` defaults to `http://localhost:{port}/`. It is also what is asked to see whether the app has started: any answer below 500 counts, and after 10 seconds any answer. `app.timeoutMs` limits the build and the start, 120 seconds each by default.
 - `web` checks need [Playwright](https://playwright.dev) and its Chromium in the project. Without them the verdict is `blocked`.
-- The check files are locked at approval without listing them in `protect`. A check that never uses the app, ends early or forgets to wait for an operation does not pass.
+- The check files are locked at approval without listing them in `protect`. A check that never uses the app, ends early, or leaves a request of its own unanswered 2 seconds after its end does not pass. Await every operation: what fails later than that is not noticed, nor a request that the page is still waiting for. Failures of `node:test` are not seen here either, so such a file is refused.
 - Screenshots and the list of requests (method, path and status) of the latest 20 runs stay on this machine, in the plugin's data folder. They hold whatever the page or path showed, so do not use real personal data in checks.
 
 ## In CI
@@ -106,6 +106,7 @@ jobs:
         working-directory: proposal
 ```
 
+- The summary names changed files that a check or its script names but nobody protected (not tests that a runner finds by itself), protected files that do not exist, and a folder that is not exactly the commit that was checked.
 - Exit codes: 0 passed, 1 failed, 2 could not start, 130 interrupted, 3 blocked, 4 unverified. A `manual` criterion therefore never lets CI pass by itself.
 - An intended change to the criteria also fails here, and needs a person to review and merge it.
 - The workflow, this program and the target commit must come from a place the change cannot edit. Give the job no secrets, and run the check as its last step.
@@ -114,10 +115,12 @@ jobs:
 
 ## Known gaps
 
-- When a check uses npm, pnpm, yarn, bun or `node --run`, the `scripts` in `package.json` are locked at approval, so changing one needs `approve criteria again`. Adding a script the checks cannot reach does not, unless a script of the project uses patterns, variables or a task runner such as turbo. Settings files that can replace what those tools run (such as `.npmrc`, `.yarnrc.yml` and `pnpm-workspace.yaml`) and the package's `name` and `workspaces` are locked too. A dependency can still be replaced, including the test runner. Other files a check reads are locked only if listed in `protect`. Approval names the ones it can see.
+- When a check uses npm, pnpm, yarn, bun or `node --run`, directly or through a script or Makefile that its command names, where the call is written out such as `npm test`, the `scripts` in `package.json` are locked at approval, so changing one needs `approve criteria again`. Adding a script the checks cannot reach does not, unless a script of the project uses patterns, variables or a task runner such as turbo. Settings files that can replace what those tools run (such as `.npmrc`, `.yarnrc.yml` and `pnpm-workspace.yaml`) and the package's `name`, `workspaces` and settings of known test runners (such as `jest`) are locked too, and those above the project when a check leaves its folder. Not locked are the scripts of a sibling package that a check reaches with `--filter` or `--workspace`, and settings of test runners in files of their own. A dependency can still be replaced, including the test runner. Other files a check reads are locked only if listed in `protect`. Approval names the ones it can see.
 - Checks run in a container without network when `quality.json` names an `image` that is already on this machine and Docker Engine or Podman can use it. Otherwise they run directly on your machine and the result says `Isolation: none` with the reason. In that case use it only on code you trust.
 - `web` and `api` checks always run directly on your machine, also when `image` is set, and the result then says `Isolation: none`.
-- A container can still write to the repository folder, except its own `.git`, if that was there before and is not a link. In a submodule, the repository around it can only be read. When `.git` leads to a folder outside the repository, git does not work in the container. It does not receive your environment variables. An image tag can be rebuilt locally after approval; name the image by digest to rule that out.
+- A container can still write to the repository folder, except its own `.git`, if that was there before and is not a link. In a submodule, the repository around it can only be read. In a git worktree, the `.git` of the main repository can be read. When `.git` leads to any other folder outside the repository, git does not work in the container. It does not receive your environment variables. An image tag can be rebuilt locally after approval; name the image by digest to rule that out.
+- An approval belongs to one folder. In another git worktree or a copy of the project nothing is checked until the criteria are approved there. When a session moves to another worktree, the result is `NOT VERIFIED`.
+- What a command leaves running is stopped 2 seconds after the command ends, except on Windows, and unless it detached itself, such as a daemon or a container. To give a check a server, use [`app`](https://github.com/Hiiragi0000/untilgate#web-apps-and-api-servers).
 - Results are reused only while the project's git content is unchanged. Changes outside it, such as a database or an ignored file, are not noticed until the next change or CI run.
 - A test command that finds no tests and still ends with 0 counts as passed.
 - In CI, files inside a git submodule cannot be compared, so a criterion that protects one fails there.

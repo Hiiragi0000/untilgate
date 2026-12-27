@@ -1,8 +1,8 @@
 import { execFile, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdtempSync, realpathSync, rmdirSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, posix, relative, sep } from "node:path";
+import { basename, dirname, join, posix, relative, resolve, sep } from "node:path";
 import { execute, running } from "./execute.mjs";
 import { git } from "./tree.mjs";
 
@@ -56,6 +56,13 @@ export async function isolate(root, image) {
   // Git on this machine obeys what is in here, so a check must not be able to write it, or to put another folder of that name in the place of a submodule.
   // A link could show the container any other folder.
   for (const d of new Set([base, own])) if (existsSync(join(d, ".git")) && !lstatSync(join(d, ".git")).isSymbolicLink()) flags.push(...mount(join(d, ".git"), posix.join(inside(d), ".git"), ",readonly"));
+  // A git worktree keeps its records in the main repository, where nothing else of that folder is shown.
+  // Only when those records name this folder too, so a .git file cannot point the container at another repository,
+  // and are not in this folder, where a check could put a link to any other folder in their place.
+  const [records, shared] = ["--git-dir", "--git-common-dir"].map((a) => (git(real, "rev-parse", "--path-format=absolute", a).stdout ?? "").trim());
+  try {
+    if (!win && dirname(records) === join(shared, "worktrees") && realpathSync(resolve(records, readFileSync(join(records, "gitdir"), "utf8").trim())) === join(base, ".git") && !(realpathSync(shared) + sep).startsWith(base + sep)) flags.push(...mount(shared, shared, ",readonly"));
+  } catch { /* then git does not work inside, and nothing more is shown */ }
 
   async function run([cmd, ...args], timeout, extra = []) {
     if (!cmd) return { launch: false, out: "The command is empty" };

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { freeze, parse, store } from "./core.mjs";
 import { history, record } from "./history.mjs";
 import { findEngine } from "./isolate.mjs";
+import { moved } from "./tree.mjs";
 // Approval is tied to a message the person sends, not to a command Claude can run.
 const input = JSON.parse(readFileSync(0, "utf8"));
 const root = process.env.CLAUDE_PROJECT_DIR ?? input.cwd, data = process.env.CLAUDE_PLUGIN_DATA ?? join(homedir(), ".untilgate");
@@ -21,12 +22,14 @@ if (near) tell(`Not approved. Send exactly this, with nothing around it: approve
 if (m) {
   let systemMessage;
   try {
+    const away = moved(root, input.cwd);
+    if (away) throw Error(away);
     const f = freeze(root, data, { replace: !!m[1] });
     record(store(root, data).path("history.jsonl"), { event: "approved", case: id, session: input.session_id, criteria: f.digest, count: parse(f.text).criteria.length });
     appendFileSync(join(data, "projects.txt"), root + "\n"); // read by the shell-only hook in hooks.json when Node.js is missing
     const spec = parse(f.text), files = Object.keys(f.watched);
     systemMessage = `Approved ${spec.criteria.length} acceptance criteria (${f.digest.slice(0, 12)}).`;
-    systemMessage += ` Locked: ${["quality.json", ...(spec.protect ?? []), ...(files.length ? ["the package scripts and package manager settings"] : [])].join(", ")}. Nothing else is, such as other tests or the settings of the test runner.`;
+    systemMessage += ` Locked: ${["quality.json", ...(spec.protect ?? []), ...(files.length ? ["the package scripts and the settings of the package manager and of test runners in package.json"] : [])].join(", ")}. Nothing else is, such as other tests or a settings file of the test runner.`;
     if (f.unprotected.length) systemMessage += ` The checks use these files, but later changes to them will not be reported: ${f.unprotected.join(", ")}. List any that decide the verdict in "protect" and send "approve criteria again".`;
     const later = f.parts.filter(([, h]) => h === "missing").map(([p]) => p);
     if (later.length) systemMessage += ` These protected files do not exist yet: ${later.join(", ")}. Writing them changes what was approved, so the result stays "failed" until you look at them and send "approve criteria again".`;

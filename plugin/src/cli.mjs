@@ -16,9 +16,11 @@ try {
     if (rest.length !== 2 || rest[0] !== "--base") throw Error("usage: check --base <commit>");
     const r = await checkAgainst(process.cwd(), rest[1], data);
     console.log(JSON.stringify(r, null, 2)); process.exitCode = codes[r.verdict];
-    const { source, base, unprotected } = r.evidence;
+    const { source, base, commit, modified, unprotected, missing } = r.evidence;
     console.error(`${r.verdict === "passed" ? "passed" : `NOT VERIFIED (${r.verdict})`}: criteria from ${base.slice(0, 12)}, ${source} evidence. ${r.verdict === "unverified" ? `${open(r)} ` : ""}${describe(r)}`);
     if (unprotected.length) console.error(`Changed here and used by the checks, but not protected: ${unprotected.join(", ")}. Review these by hand.`);
+    if (missing.length) console.error(`Protected, but neither in ${base.slice(0, 12)} nor here: ${missing.join(", ")}. Check the spelling, with capital letters.`);
+    if (modified) console.error(`The checked folder is not exactly ${commit.slice(0, 12)}: it has changes that are not committed, or files that the checks wrote (\`git status\` lists them), or files that a git filter such as git-crypt converts.`);
   } else if (cmd === "check") {
     const r = await check(process.cwd(), data);
     if (!r) throw Error("no frozen criteria; run freeze first");

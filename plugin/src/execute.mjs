@@ -41,10 +41,10 @@ export function execute(run, cwd, timeout) {
     let out = "", timedOut = false, child;
     try { child = start(run, { cwd, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: !win }); } catch (e) { return done({ launch: false, out: e.message }); }
     const add = (b) => { out = (out + b).slice(-4000); };
-    child.stdout.on("data", add); child.stderr.on("data", add);
+    for (const s of [child.stdout, child.stderr]) s.setEncoding("utf8").on("data", add);
     const stop = () => stopTree(child), t = setTimeout(() => { timedOut = true; stop(); }, timeout);
     running.add(stop);
     child.on("error", (e) => { running.delete(stop); clearTimeout(t); done({ launch: false, out: e.message }); });
-    child.on("close", (code) => { running.delete(stop); clearTimeout(t); done({ launch: true, code, timedOut, out }); });
+    child.on("close", (code, signal) => { running.delete(stop); clearTimeout(t); done({ launch: true, code, signal, timedOut, out }); });
   });
 }

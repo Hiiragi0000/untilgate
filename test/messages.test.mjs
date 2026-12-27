@@ -17,7 +17,8 @@ function project(criteria, files = {}, more = {}) {
 const js = (code, more) => ({ run: [node, "-e", code], ...more });
 const details = async (...criteria) => { const p = project(criteria); freeze(p.root, p.data); return (await check(p.root, p.data)).checks.map((c) => c.detail); };
 const git = (root, ...a) => { const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "protocol.file.allow=always", ...a], { cwd: root, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
-const cli = (p, ...args) => spawnSync(node, [at("cli.mjs"), ...args], { cwd: p.root, encoding: "utf8", env: { ...process.env, CLAUDE_PLUGIN_DATA: p.data, RUNNER_TEMP: "" } });
+// Without optional locks, git status does not write an index either, so what is left behind comes from the command itself.
+const cli = (p, ...args) => spawnSync(node, [at("cli.mjs"), ...args], { cwd: p.root, encoding: "utf8", env: { ...process.env, CLAUDE_PLUGIN_DATA: p.data, RUNNER_TEMP: "", GIT_OPTIONAL_LOCKS: "0" } });
 const hook = (p, name, fields) => { const r = spawnSync(node, [at(`${name}-hook.mjs`)], { input: JSON.stringify({ cwd: p.root, ...fields }), encoding: "utf8", env: { ...process.env, CLAUDE_PLUGIN_DATA: p.data, CLAUDE_PROJECT_DIR: p.root } }); assert.equal(r.status, 0, r.stderr); return r.stdout ? JSON.parse(r.stdout) : null; };
 
 test("a check that fails without a word about why gets one", async () => {
@@ -50,8 +51,8 @@ function proposal(criteria, files, more) { const p = project(criteria, files, mo
 test("a target that is not in a shallow checkout is explained", () => { const p = proposal([js("0")]), root = join(dir(), "c"); git(p.root, "clone", "-q", "--depth", "1", pathToFileURL(p.root).href, root); const r = cli({ ...p, root }, "check", "--base", "HEAD^1"); assert.equal(r.status, 2); assert.match(r.stderr, /HEAD\^1 was not found in this checkout[^]*fetch-depth: 2/); });
 test("reading the target leaves the user's repository as it was", () => {
   const lib = dir(); git(lib, "init", "-q"); git(lib, "commit", "-qm", "x", "--allow-empty"); const p = project([js("0")]); git(p.root, "init", "-q", "-b", "main"); git(p.root, "submodule", "--quiet", "add", lib, "lib"); git(p.root, "add", "-A"); git(p.root, "commit", "-qm", "agreed"); git(p.root, "commit", "-qm", "proposal", "--allow-empty");
-  git(p.root, "config", "submodule.recurse", "true"); git(p.root, "config", "core.splitIndex", "true"); const config = join(p.root, ".git", "modules", "lib", "config"), before = readFileSync(config, "utf8");
-  const r = cli(p, "check", "--base", "HEAD^1"); assert.equal(r.status, 0, r.stderr); assert.equal(readFileSync(config, "utf8"), before); git(p.root, "status"); assert.deepEqual(readdirSync(join(p.root, ".git")).filter((n) => n.startsWith("sharedindex")), []);
+  git(p.root, "config", "submodule.recurse", "true"); git(p.root, "config", "core.splitIndex", "true"); const config = join(p.root, ".git", "modules", "lib", "config"), before = readFileSync(config, "utf8"), shared = () => readdirSync(join(p.root, ".git")).filter((n) => n.startsWith("sharedindex")), old = shared();
+  const r = cli(p, "check", "--base", "HEAD^1"); assert.equal(r.status, 0, r.stderr); assert.equal(readFileSync(config, "utf8"), before); assert.deepEqual(shared(), old); git(p.root, "status");
 });
 test("records of a check against a target stay in the user's own folder", () => {
   const p = proposal([{ api: "asks.mjs" }], { "asks.mjs": "export default async ({ url }) => { await fetch(url); };", "server.mjs": `import { createServer } from "node:http"; createServer((q, s) => s.end("ok")).listen(process.env.PORT);` }, { app: { start: [node, "server.mjs"] } });

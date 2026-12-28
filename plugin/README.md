@@ -3,7 +3,7 @@
 A Claude Code plugin for people who hand work to Claude and want to find it right when they come back. Install it and go on as before:
 
 - **Before the work**, Claude asks what only you can know.
-- **After the work**, when you have not written for 10 minutes, fresh agents use the result the way its users will, and Claude fixes what goes wrong.
+- **After the work**, in auto mode, when you have not written for 10 minutes, fresh agents use the result the way its users will, and Claude fixes what goes wrong.
 
 If you want, it also checks agreed acceptance criteria before work is called done. **Early prototype, not released.**
 
@@ -30,26 +30,27 @@ You can also put the sentence into your own `~/.claude/CLAUDE.md` instead. With 
 
 ## After the work: a check while you are away
 
-There is nothing to set up here either. When Claude has finished and you have not written in that session for 10 minutes, Claude starts three agents that know what you asked for but not how it was made. They are told to work in a copy of the project and to do with the result what its users would do over several weeks. One looks above all at amounts and dates, one at people and records, one at screens, commands and files. Claude makes sure that each problem is real and fixes it. A fourth agent then compares the result with the one before the fixes, because fixes bring new problems, and Claude repairs those too. At the end it tells you in a few lines what it fixed and what is left for you. It is told not to commit, push or deploy the fixes, so you can look at them first.
+This runs only in auto mode or `bypassPermissions`, because elsewhere its agents would wait for a permission that nobody is there to give. The terminal shows `auto mode on` below the input (Shift+Tab changes it), and in the desktop app you choose Auto under the prompt box. What counts is the mode at the moment Claude finishes. Nothing else needs setting up.
 
-In the terminal the check begins with the line `Stop hook feedback`. After a text or a small edit, Claude leaves it at that line. You can write at any time.
+When Claude has finished and you have not written in that session for 10 minutes, Claude starts three agents that know what you asked for but not how it was made. They are told to work in a copy of the project and to do with the result what its users would do over several weeks. One looks above all at amounts and dates, one at people and records, one at screens, commands and files. Claude makes sure that each problem is real and fixes it. A fourth agent then compares the result with the one before the fixes, because fixes bring new problems, and Claude repairs what it finds. At the end it tells you in a few lines what it fixed and what is left for you. It is told not to commit, push or deploy the fixes, so you can look at them first.
+
+In the terminal the check begins with the line `Stop hook feedback`. After a piece of writing or a small edit, Claude leaves it at that line. You can write at any time.
 
 It happens once after what you asked for, and again only when you have written something new. It does not happen
 
-- when Claude has changed no file in the project folder (folders such as `dist`, `build` and `node_modules` do not count)
+- when no file in the project folder has changed since you asked (folders such as `dist`, `build` and `node_modules` do not count)
 - while its agents still work, or when scheduled tasks are set in the session
-- when you close the session before the 10 minutes are over (the time in which the computer sleeps does not count)
-- outside auto mode and `bypassPermissions`, because the first command of an agent would wait for a permission that nobody is there to give
+- when you close the session before the 10 minutes are over, or go on in another conversation with `/clear`, `/branch` or `/resume` (the time in which the computer sleeps does not count)
 - in runs of `claude -p` and the Agent SDK, which would stay open for the whole wait
 
-It finds a lot, not everything. In December 2026 it was tried on eight small programs that Claude had built in ten requests each. Claude also looked for the faults and judged them:
+It removes some of the faults, not all: about a third of the known ones in a trial. In that trial, in December 2026, agents went through the same steps without the installed plugin, on eight small programs that Claude had built in ten requests each. Claude also looked for the faults and judged them. New ones were counted by one search per program, so there are probably more.
 
 | Faults in the eight programs | Before the check | After it |
 |---|---|---|
 | Known beforehand | 206 | 136 |
 | New ones, brought in by the fixes | | 22 (36 without the fourth agent) |
 
-In two trials with Claude Code itself, before the fourth agent was added, the check took about 9 minutes, and the whole work cost 2.3 times as much with it. How much it helps in real use, or in large projects, is not known yet.
+In two trials with the plugin in Claude Code itself, before the fourth agent was added, known faults went from about 34 to about 23, with 5 new ones. The check took about 9 minutes, and the whole work cost 2.3 times as much with it. How much it helps in real use, or in large projects, is not known yet.
 
 To turn this check off and keep the questions, put this into `~/.claude/settings.json`. Another number is another wait in seconds, up to 3600.
 
@@ -59,7 +60,7 @@ To turn this check off and keep the questions, put this into `~/.claude/settings
 
 ## Before work is called done: acceptance criteria (optional)
 
-Criteria are not checked, and do not send Claude back to work, until you approve them. Until then this part only refuses commands and edits that touch the plugin's own records, and everything if Node.js is missing.
+Criteria are not checked, and do not send Claude back to work, until you approve them. Until then this part only refuses commands and edits that touch the plugin's own records, and every edit and command if Node.js is missing.
 
 1. Claude drafts `quality.json` from your goal.
 2. You send `approve criteria`. The approved copy is stored outside the project.
@@ -76,7 +77,7 @@ Only `passed` counts as done. Each check has 60 seconds. For a longer one, set `
 
 ## Install
 
-You need Node.js 22 or later, and Claude Code 2.1.275 or later. Without Node.js on the PATH, Claude Code refuses every edit and command while the plugin is enabled. In Claude Code in the terminal, send this. The desktop app on the same computer then has it too.
+You need Node.js 22 or later, and Claude Code 2.1.295 or later. Without Node.js on the PATH, Claude Code refuses every edit and command while the plugin is enabled. In Claude Code in the terminal, send this. The desktop app on the same computer then has it too.
 
     /plugin install untilgate --marketplace Hiiragi0000/untilgate
 

@@ -1,7 +1,7 @@
 // Stop, in the background (asyncRewake). When the user has not written for a while after a stretch of work, it wakes Claude, which has the work used by fresh agents and fixes what they find.
 // It stays silent until the user has asked for something, Claude has used a tool for it and files have changed.
+// SessionStart: it notes which conversation this Claude Code shows, because /clear, /branch and /resume go on in another one while the wait of the old one still runs.
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -9,18 +9,21 @@ const start = Date.now(), parent = process.ppid, input = JSON.parse(readFileSync
 const away = Math.min(3600, Number.isNaN(seconds) ? 600 : seconds) * 1000;
 if (!(away > 0)) process.exit(0); // UNTILGATE_AWAY_SECONDS=0 turns it off
 if (/^sdk-/.test(process.env.CLAUDE_CODE_ENTRYPOINT) || process.env.CLAUDE_CODE_SESSION_ATTENDED === "0") process.exit(0); // `claude -p` and SDK programs would stay open for the whole wait. The second one is for `claude -p` inside another session, which passes its entrypoint on
+if (!process.env.CLAUDE_PLUGIN_DATA) process.exit(0);
+const here = join(process.env.CLAUDE_PLUGIN_DATA, "away", String(parent)), shown = () => { try { return readFileSync(here, "utf8"); } catch { return ""; } }, was = shown();
+if (input.hook_event_name === "SessionStart") { mkdirSync(join(here, ".."), { recursive: true }); writeFileSync(here, input.session_id); process.exit(0); }
 if (!/^(auto|bypassPermissions)$/.test(input.permission_mode)) process.exit(0); // the first command of the agents would wait for a permission that nobody is there to give
-if ((input.background_tasks ?? []).some((t) => /^(subagent|workflow|teammate|cloud session|monitor)$/.test(t.type)) || (input.session_crons ?? []).length || !process.env.CLAUDE_PLUGIN_DATA) process.exit(0); // still at work, or a session that works by itself
+if ((input.background_tasks ?? []).some((t) => /^(subagent|workflow|teammate|cloud session|monitor)$/.test(t.type)) || (input.session_crons ?? []).length) process.exit(0); // still at work, or a session that works by itself
 
 const read = () => { try { return readFileSync(input.transcript_path, "utf8").split("\n").flatMap((l) => { if (!/"user"|"assistant"|"queued_command"/.test(l)) return []; try { return [JSON.parse(l)]; } catch { return []; } }); } catch { return []; } };
 const words = (c) => (typeof c === "string" ? c : (c ?? []).filter((b) => b.type === "text").map((b) => b.text).join("\n"));
-const typed = (e) => { const w = words(e.message?.content); return w.trim() && !/^\s*(<|\[Request interrupted)/.test(w); };
-const own = (e) => (e.type === "attachment" ? e.attachment?.type === "queued_command" && e.attachment.origin?.kind === "human" // written while Claude was working
+const typed = (e) => { const w = words(e.message?.content); return w.trim() && !/^\s*(<(?!command-message|pasted_content)|\[Request interrupted)/.test(w); }; // a host that does not say who wrote it
+const own = (e) => (e.type === "attachment" ? e.attachment?.type === "queued_command" && e.attachment.commandMode === "prompt" && (e.attachment.origin?.kind ?? "human") === "human" // written while Claude was working
   : e.type === "user" && !e.isMeta && !e.isSidechain && !e.isCompactSummary && (e.toolUseResult?.answers || (e.origin ? e.origin.kind === "human" : typed(e)))); // answers: to a question of Claude's
+const woke = (e) => /^(user|attachment)$/.test(e.type) && !e.toolUseResult && !e.isCompactSummary && !own(e) && /UntilGate: the user has not written for/.test(JSON.stringify(e.message ?? e.attachment)); // the text below. A branch takes it along
 const at = (e) => Date.parse(e.timestamp);
 
-const dir = join(process.env.CLAUDE_PLUGIN_DATA, "away"), file = join(dir, createHash("sha256").update(input.session_id).digest("hex").slice(0, 16)), last = (() => { try { return Number(readFileSync(file, "utf8")) || 0; } catch { return 0; } })();
-const past = read(), asked = past.filter((e) => own(e) && at(e) > last).map(at);
+const past = read(), last = Math.max(0, ...past.filter(woke).map(at)), asked = past.filter((e) => own(e) && at(e) > last).map(at);
 if (!asked.length || !past.some((e) => e.toolUseResult && at(e) >= asked[0])) process.exit(0);
 
 const SKIP = /^(\.git|node_modules|\.venv|venv|__pycache__|dist|build|target|\.next|coverage|\.claude|\.idea|\.obsidian|\.DS_Store)$/;
@@ -33,12 +36,11 @@ const size = () => { try { return statSync(input.transcript_path).size; } catch 
 let before = 0;
 for (let waited = 0, tick = Math.min(5000, away / 10); waited < away; waited += tick) { // counting the ticks leaves out the time in which the computer slept
   await sleep(tick);
-  if (process.ppid !== parent) process.exit(0); // Claude Code was killed
+  if (process.ppid !== parent || shown() !== was) process.exit(0); // Claude Code was killed, or shows another conversation now
   if (size() !== before) { before = size(); if (read().some((e) => at(e) > start && (e.type === "assistant" || own(e)))) process.exit(0); }
 }
 
-mkdirSync(dir, { recursive: true }); writeFileSync(file, String(Date.now()));
-process.stderr.write(`UntilGate: the user has not written for ${Math.round(away / 60000) || "less than 1"} minutes. If what the user asked for ${last ? "since the last check" : "in this conversation"} gives people something to use, have it used before the user comes back. Otherwise, as after an answer, a text or a small edit, do nothing and say nothing. The same when you are waiting for an answer of the user${last ? ", or when the user has only said a word since then: your own fixes are not new work" : ""}.
+process.stderr.write(`UntilGate: the user has not written for ${Math.round(away / 60000) || "less than 1"} minutes. If what the user asked for ${last ? "since the last check" : "in this conversation"} gives people something to use, have it used before the user comes back. Otherwise, as after an answer, a text or a small edit, do nothing and say nothing. The same when you are waiting for an answer of the user${last ? ", or when nothing has been made since then but your own fixes from that check" : ""}.
 
 Say in one line that UntilGate has the work used while they are away. Then start three untilgate:first-user agents at once, in the background. If a command in the background that ends by itself, such as a build or a deploy, still runs, start them when it has ended. Each gets everything the user asked for in this conversation that concerns this result, word for word with the answers to your questions, the folder of the result, and one of these lines:
 - Two others look at it too. You look above all at everything that is counted: amounts, rounding, dates, periods, totals and lists. Work each one out yourself and compare it in every place where it appears.

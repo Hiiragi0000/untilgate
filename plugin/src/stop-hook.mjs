@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { awaitsApproval, check, describe, open, parse, store } from "./core.mjs";
+import { approved, awaitsApproval, check, describe, open, store } from "./core.mjs";
 import { stopAll } from "./execute.mjs";
 import { record } from "./history.mjs";
-import { treeId } from "./tree.mjs";
+import { moved, treeId } from "./tree.mjs";
 
 const say = (o) => process.stdout.write(JSON.stringify(o));
 const data = process.env.CLAUDE_PLUGIN_DATA ?? join(homedir(), ".untilgate");
@@ -15,17 +15,21 @@ const late = setTimeout(() => {
   stopAll();
   process.stdout.write(JSON.stringify({ systemMessage: `NOT VERIFIED: the acceptance checks did not finish in ${Math.round(limit / 1000)} seconds and were stopped. Make them faster, or agree on fewer.` }), () => process.exit(0));
 }, limit);
+// The checks have process groups of their own, so ending this session would leave them running.
+for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(s, () => { stopAll(); process.exit(130); });
 try {
   const input = JSON.parse(readFileSync(0, "utf8"));
   const root = process.env.CLAUDE_PROJECT_DIR ?? input.cwd;
   const s = store(root, data);
   const frozen = s.read("frozen.json");
-  const tree = frozen && treeId(root);
+  const away = frozen && moved(root, input.cwd);
+  if (away) say({ systemMessage: `NOT VERIFIED: ${away}` });
+  const tree = frozen && !away && treeId(root);
   const seen = s.read("seen.json");
   // Claude stops after every reply, so skip work whose outcome is already known. The command line and CI always run.
   const known = tree && seen?.tree === tree && seen.criteria === frozen.digest;
   if (known && seen.verdict !== "passed") say({ systemMessage: `NOT VERIFIED (${seen.verdict}). ${seen.open ? `${seen.open} ` : ""}Nothing has changed since the last check.` });
-  if (frozen && !known) {
+  if (frozen && !away && !known) {
     const r = await check(root, data);
     const lines = r.checks.filter((c) => c.verdict !== "passed").map((c) => `- ${c.id} [${c.verdict}] ${c.text ?? ""}\n${c.detail}`.trim());
     lines.push(describe(r));
@@ -35,8 +39,9 @@ try {
     const waiting = r.checks.every((c) => c.verdict !== "failed" || c.id === "criteria-unchanged") && r.changed;
     const again = r.verdict === "failed" && count <= LIMIT && !(waiting && before?.told === waiting);
     const told = r.verdict === "passed" ? undefined : r.changed && again ? r.changed : before?.told;
+    const after = tree && !again && r.verdict !== "blocked" ? treeId(root) : undefined;
     // Remember only a settled outcome, and only if the checks left the project as it was.
-    s.write("seen.json", !again && r.verdict !== "blocked" && tree && treeId(root) === tree ? { tree, criteria: frozen.digest, verdict: r.verdict, open: r.verdict === "unverified" || awaitsApproval(r.checks) ? open(r) : undefined } : {});
+    s.write("seen.json", after && after === tree ? { tree, criteria: frozen.digest, verdict: r.verdict, open: r.verdict === "unverified" || awaitsApproval(r.checks) ? open(r) : undefined } : {});
     if (again) {
       s.write("attempts.json", { count, told });
       say({ decision: "block", reason: `Acceptance checks failed (attempt ${count} of ${LIMIT}). If a check itself is wrong, tell the user instead of working around it.\n${lines.join("\n")}` });
@@ -44,9 +49,9 @@ try {
       s.write("attempts.json", { count: 0, told });
       if (r.verdict !== "passed") say({ systemMessage: `NOT VERIFIED (${r.verdict}). ${open(r)}\n${lines.join("\n")}` });
       // A pass is silent, unless the isolation that was agreed did not happen.
-      else if (!r.isolated && parse(frozen.text).image) say({ systemMessage: `Acceptance checks passed. ${describe(r)}` });
+      else if (!r.isolated && approved(frozen).image) say({ systemMessage: `Acceptance checks passed. ${describe(r)}` });
     }
-    record(s.path("history.jsonl"), { event: "checked", case: process.env.UNTILGATE_CASE, session: input.session_id, started: r.started, criteria: r.criteria, tree, verdict: r.verdict, sentBack: again, isolated: r.isolated, checks: r.checks.map(({ id, verdict, ms }) => ({ id, verdict, ms })) });
+    record(s.path("history.jsonl"), { event: "checked", case: process.env.UNTILGATE_CASE, session: input.session_id, started: r.started, criteria: r.criteria, tree, after, verdict: r.verdict, sentBack: again, isolated: r.isolated, checks: r.checks.map(({ id, verdict, ms }) => ({ id, verdict, ms })) });
   }
 } catch (e) {
   // A broken gate must be visible: never let it look like a pass.

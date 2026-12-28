@@ -27,6 +27,13 @@ test("a .git that a check left does not widen what is shown", { skip }, async ()
   plant(app, home); assert.deepEqual(await shown(app), [app, `${app}/.git,readonly`]);
   plant(alone, home); assert.deepEqual(await shown(alone), [alone, `${alone}/.git,readonly`]);
 });
+test("records of a git worktree that a check could replace are not shown", { skip }, async () => {
+  for (const name of ["s/data", "..s/data"]) {
+    const root = dir(), records = folder(root, name), own = folder(records, "worktrees/w"); git(root, "init", "-q", "--bare", records);
+    writeFileSync(join(own, "commondir"), records); writeFileSync(join(own, "HEAD"), "ref: refs/heads/main\n"); writeFileSync(join(own, "gitdir"), join(root, ".git")); writeFileSync(join(root, ".git"), `gitdir: ${own}\n`);
+    assert.deepEqual(await shown(root), [root, `${root}/.git,readonly`]);
+  }
+});
 test("a .git that is a link shows nothing of the folder it names", { skip }, async () => {
   const secret = dir(), root = dir(); symlinkSync(secret, join(root, ".git")); assert.deepEqual(await shown(root), [root]);
 });
@@ -37,5 +44,5 @@ test("a submodule is shown with the repository around it, when there is one", { 
   const side = join(outer, "side"); git(outer, "init", "-q"); git(join(whole, "sub"), "worktree", "add", "-q", side); assert.equal((await shown(side))[0], side);
   writeFileSync(join(app, ".git"), readFileSync(join(whole, "sub", ".git"))); assert.equal((await shown(app))[0], app);
   // `git add` lists any repository it finds, which does not make it a submodule.
-  const own = folder(outer, "own"); git(own, "init", "-q"); git(own, "commit", "-qm", "x", "--allow-empty"); git(outer, "add", "own"); assert.deepEqual(await shown(own), [own, `${own}/.git,readonly`]);
+  writeFileSync(join(outer, ".gitmodules"), ""); const own = folder(outer, "own"); git(own, "init", "-q"); git(own, "commit", "-qm", "x", "--allow-empty"); git(outer, "add", "own"); assert.deepEqual(await shown(own), [own, `${own}/.git,readonly`]);
 });

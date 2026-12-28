@@ -5,14 +5,18 @@ import { execute, running, stopTree } from "./execute.mjs";
 
 const runner = fileURLToPath(new URL("./app-runner.mjs", import.meta.url)), KEEP = 20;
 
+// Beyond this a timer of Node.js ends at once.
+export const wrongLimit = (ms) => ms !== undefined && !(typeof ms === "number" && ms > 0 && ms < 2 ** 31) && "timeoutMs must be a number of milliseconds above 0, such as 300000";
+
 export function wrongApp(app) {
   const wrong = [], list = (v) => Array.isArray(v) && v.length > 0 && v.every((s) => typeof s === "string");
   if (!app || typeof app !== "object") return ["a web or api criterion needs \"app\": { \"start\": [...] } at the top level"];
   if (!list(app.start)) wrong.push("app.start must be the command that starts the app, such as [\"npm\", \"start\"]");
   if (app.build !== undefined && !list(app.build)) wrong.push("app.build must be a command");
   // Another site would be judged in place of this project.
-  if (app.url !== undefined && !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]):(\d+|\{port\})(\/|$)/.test(app.url)) wrong.push("app.url must be on this machine, such as \"http://localhost:{port}/\"");
-  if (app.timeoutMs !== undefined && !(app.timeoutMs > 0)) wrong.push("app.timeoutMs must be a number above 0");
+  if (app.url !== undefined && !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]):(\d+|\{port\})(\/|$)/.test(app.url)) wrong.push("app.url must be on this machine and name a port, such as \"http://localhost:{port}/\"");
+  if (wrongLimit(app.timeoutMs)) wrong.push(`app.${wrongLimit(app.timeoutMs)}`);
+  for (const k of Object.keys(app)) if (!["build", "start", "url", "timeoutMs"].includes(k)) wrong.push(`app.${k} is not a known key (known: build, start, url, timeoutMs)`);
   return wrong;
 }
 
@@ -26,11 +30,11 @@ export async function appChecks(root, spec, dir) {
   // The app is not a child of this process, so it is stopped by the number the runner noted.
   const stop = () => { try { said = JSON.parse(readFileSync(answer, "utf8")); } catch { /* it ended before it could answer */ } if (said.pid && !said.stopped) stopTree({ pid: said.pid, kill() {} }); };
   running.add(stop);
-  const r = await execute([process.execPath, runner, ask], root, limit * 2 + list.reduce((n, c) => n + (c.timeoutMs ?? 60000), 0) + 30000);
+  const r = await execute([process.execPath, runner, ask], root, limit * 3 + list.reduce((n, c) => n + (c.timeoutMs ?? 60000) + 20000, 0) + 30000);
   running.delete(stop); stop();
   return list.map((c) => {
     // Only an explicit answer counts, so a test that ends the process early cannot pass.
-    const a = said.tests?.[c.id] ?? (said.all ? { ...said.all } : { verdict: "failed", detail: `The check ended without a result${r.timedOut ? " in time" : ""}. ${r.out.trim()}` });
+    const a = (Object.hasOwn(said.tests ?? {}, c.id) && said.tests[c.id]) || (said.all ? { ...said.all } : { verdict: "failed", detail: `This check, or one before it, ended the run without a result${r.timedOut ? " in time" : ""}. ${r.out.trim()}` });
     return { id: c.id, text: c.text, file: c.web ?? c.api, ms: Date.now() - started, ...a };
   });
 }

@@ -1,6 +1,6 @@
 {
   "name": "untilgate",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "Prototype: runs agreed acceptance checks before Claude Code may finish, and reports what was not verified.",
   "author": {
     "name": "untilgate contributors"

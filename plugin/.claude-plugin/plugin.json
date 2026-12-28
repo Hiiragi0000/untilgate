@@ -1,7 +1,7 @@
 {
   "name": "untilgate",
-  "version": "0.0.2",
-  "description": "Prototype: runs agreed acceptance checks before Claude Code may finish, and reports what was not verified.",
+  "version": "0.0.3",
+  "description": "Prototype: has Claude ask first what only you can know, and has fresh agents use the result while you are away, so that Claude can fix what they find. Optionally runs agreed acceptance checks before Claude Code may finish.",
   "author": {
     "name": "untilgate contributors"
   },

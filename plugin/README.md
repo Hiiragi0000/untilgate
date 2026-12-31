@@ -50,7 +50,7 @@ It removes some of the faults, not all: about a third of the known ones in a tri
 | Known beforehand | 206 | 136 |
 | New ones, brought in by the fixes | | 22 (36 without the fourth agent) |
 
-In two trials with the plugin in Claude Code itself, before the fourth agent was added, known faults went from about 34 to about 23, with 5 new ones. The check took about 9 minutes, and the whole work cost 2.3 times as much with it. How much it helps in real use, or in large projects, is not known yet.
+In two trials with the plugin in Claude Code itself, on small programs made in four requests each, 43 faults became about 28, and no new one was found. The check took 13 minutes with Sonnet and 29 minutes with Opus, and the whole work cost 2.7 times as much with it. How much it helps in real use, or in large projects, is not known yet.
 
 To turn this check off and keep the questions, put this into `~/.claude/settings.json`. Another number is another wait in seconds, up to 3600.
 

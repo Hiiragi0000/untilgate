@@ -35,6 +35,14 @@ test("criteria that would not do what they say are refused", () => {
   assert.throws(() => parse("{"), /quality\.json is not valid JSON/);
   yes({ $schema: "x", protect: ["app/[slug]/page.test.tsx"] }, { run: ["find", ".", "-exec", "cat", "{}", ";"], timeoutMs: 300000 }); parse("\uFEFF" + JSON.stringify(spec(["x"])));
 });
+test("line ends that git changed are no change, except where they change what runs", async () => {
+  const names = ["exam.mjs", "cases.json", ".npmrc", "quality.json"], p = project({ "exam.mjs": exam + "\n", "cases.json": "{\n}\n", ".npmrc": "fund=false\n", "check.sh": "set -e\nnode exam.mjs\necho ok\n", "picture.png": "a\n", "package.json": pack({ test: "x" }), "quality.json": JSON.stringify(spec([node, "-e", "0", "npm"], { protect: ["exam.mjs", "cases.json", "check.sh", "picture.png"] }), null, 1) });
+  const convert = (f) => { const text = readFileSync(join(p.root, f), "utf8"); writeFileSync(join(p.root, f), text.replaceAll("\n", "\r\n")); return () => writeFileSync(join(p.root, f), text); };
+  git(p.root, "init", "-q"); freeze(p.root, p.data); const back = names.map(convert); assert.equal(await changed(p), undefined);
+  freeze(p.root, p.data, { replace: true }); for (const f of back) f(); assert.equal(await changed(p), undefined);
+  for (const f of ["check.sh", "picture.png"]) { const undo = convert(f); assert.ok((await changed(p) ?? "").startsWith(`Changed after approval: ${f}.`), f); undo(); }
+  write(p.root, { "exam.mjs": exam + "\n\n" }); assert.match(await changed(p) ?? "", /: exam\.mjs\./);
+});
 test("a folder is not a protected file", async () => {
   const p = project({ "quality.json": spec([node, "-e", "0"], { protect: ["exam"] }), "exam/a.mjs": "" }); assert.throws(() => freeze(p.root, p.data), /single files, and this is a folder: exam/);
   rmSync(join(p.root, "exam"), { recursive: true }); write(p.root, { exam: "" }); freeze(p.root, p.data); rmSync(join(p.root, "exam")); write(p.root, { "exam/index.js": "" }); assert.match(await changed(p), /^Changed after approval: exam\./);

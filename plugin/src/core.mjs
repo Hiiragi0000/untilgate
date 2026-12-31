@@ -3,7 +3,7 @@ import { join, resolve, relative, isAbsolute } from "node:path";
 import { execute } from "./execute.mjs";
 import { isolate } from "./isolate.mjs";
 import { appChecks, evidenceDir, wrongApp, wrongLimit } from "./app.mjs";
-import { git, sha, status } from "./tree.mjs";
+import { git, lines, sha, status } from "./tree.mjs";
 import { harmless, packages, scriptsOf, settings, unprotected } from "./scripts.mjs";
 
 export const FILE = "quality.json";
@@ -57,18 +57,18 @@ export function fingerprint(root, text, watched, checkout) {
   const spec = parse(text);
   const first = !watched;
   watched ??= packages(root, spec, checkout);
-  const parts = [["", sha(text)]];
+  const parts = [["", sha(lines(FILE, text))]];
   for (const p of [...(spec.protect ?? [])].sort()) {
     const full = resolve(root, p);
     const rel = relative(root, full);
     if (rel.startsWith("..") || isAbsolute(rel)) throw Error(`${FILE}: protect path leaves the project: ${p}`);
     const folder = existsSync(full) && statSync(full).isDirectory();
     if (folder && first) throw Error(`${FILE}: protect takes single files, and this is a folder: ${p}`);
-    parts.push([rel, folder ? "a folder" : existsSync(full) ? sha(readFileSync(full)) : "missing"]);
+    parts.push([rel, folder ? "a folder" : existsSync(full) ? sha(Buffer.from(lines(rel, readFileSync(full, "latin1")), "latin1")) : "missing"]);
   }
   const skip = harmless(root, spec, watched);
   for (const p of Object.keys(watched)) parts.push([`${p} scripts`, sha(scriptsOf(join(root, p), skip(p)))]);
-  for (const [name, text] of settings(root, watched)) parts.push([name, sha(text)]);
+  for (const [name, text] of settings(root, watched)) parts.push([name, sha(lines(name, text))]);
   return { digest: sha(JSON.stringify(parts)), parts, watched };
 }
 
@@ -134,7 +134,7 @@ export async function judge(root, frozen, { notice = again, evidence }) {
     const old = new Map(frozen.parts), all = (parts) => [...new Set([...old.keys(), ...parts.keys()])];
     // Compared by the approved list, so a proposal that drops a file from its own list still has that file named.
     try { now = new Map(fingerprint(root, frozen.text, frozen.watched).parts); } catch { now = old; }
-    const same = existsSync(path) && readFileSync(path, "utf8") === frozen.text;
+    const same = existsSync(path) && lines(FILE, readFileSync(path, "utf8")) === lines(FILE, frozen.text);
     const differs = all(now).filter((p) => old.get(p) !== now.get(p)), added = differs.filter((p) => old.get(p) === "missing");
     const changed = [...(same ? [] : [FILE]), ...differs.filter((p) => !added.includes(p))].join(", ");
     const what = [changed, added.length ? `new files: ${added.join(", ")}` : ""].filter(Boolean).join("; ");

@@ -4,6 +4,9 @@ import { lstatSync, readFileSync, readlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 export const sha = (x) => createHash("sha256").update(x).digest("hex");
+// Git for Windows can change every line end when it switches branches. In these files that means nothing.
+// In a shell script it does: with CRLF, bash refuses `set -e` and goes on after an error.
+export const lines = (name, text) => (/\.([cm]?[jt]sx?|json|py|ya?ml|toml|npmrc|yarnrc)$/.test(name) ? text.replaceAll("\r\n", "\n") : text);
 const run = (cwd, args, env) => spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer: 1 << 26, windowsHide: true, env: { ...process.env, ...env } });
 
 // Repository settings can name a program for git to run, and a check may have written them, or a whole repository.

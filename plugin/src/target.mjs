@@ -4,10 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FILE, fingerprint, judge, parse } from "./core.mjs";
 import { unprotected } from "./scripts.mjs";
-import { git, noted, status } from "./tree.mjs";
+import { git, lines, noted, status } from "./tree.mjs";
 
 const isFile = (f) => !!statSync(f, { throwIfNoEntry: false })?.isFile();
-const read = (f) => (isFile(f) ? readFileSync(f) : Buffer.alloc(0)).toString("latin1");
+const read = (f) => lines(f, (isFile(f) ? readFileSync(f) : Buffer.alloc(0)).toString("latin1"));
 // When the checkout holds the very file that the target's note of Git LFS names, compare that.
 const resolveNote = (target, ours) => { if (noted(read(target), ours) && lstatSync(target).isFile()) copyFileSync(ours, target); };
 

@@ -34,7 +34,7 @@ This runs only in auto mode or `bypassPermissions`, because elsewhere its agents
 
 When Claude has finished and you have not written in that session for 10 minutes, Claude starts three agents that know what you asked for but not how it was made. They are told to work in a copy of the project and to do with the result what its users would do over several weeks. One looks above all at amounts and dates, one at people and records, one at screens, commands and files. Claude makes sure that each problem is real and fixes it. A fourth agent then compares the result with the one before the fixes, because fixes bring new problems, and Claude repairs what it finds. At the end it tells you in a few lines what it fixed and what is left for you. It is told not to commit, push or deploy the fixes, so you can look at them first.
 
-In the terminal the check begins with the line `Stop hook feedback`. After a piece of writing or a small edit, Claude leaves it at that line. You can write at any time.
+In the terminal the check begins with the line `Stop hook feedback`. After a piece of writing or a small edit, Claude only says that there was nothing to check. You can write at any time.
 
 It happens once after what you asked for, and again only when you have written something new. It does not happen
 

@@ -95,6 +95,16 @@ test("files that a check reaches in a roundabout way are named", () => {
     const top = dir(); write(top, { "shared/exam.mjs": "" }); const p = project({ ...files, "package.json": pack(scripts), "quality.json": spec(run) }, join(top, "app")); assert.deepEqual(freeze(p.root, p.data).unprotected, want, run.join(" "));
   }
 });
+test("helpers that a protected test loads are named", () => {
+  for (const [exam, text, files, want] of [
+    ["test/a.test.mjs", `import { near } from "./helper.mjs"; import { add } from "../add.mjs"; import cases from "./cases.json" with { type: "json" };`, { "test/helper.mjs": `import "./more.mjs"; import "../src/b.mjs";`, "test/more.mjs": "", "test/cases.json": "[]", "add.mjs": good, "src/b.mjs": "", "test/other.mjs": "" }, ["test/cases.json", "test/helper.mjs", "test/more.mjs"]],
+    ["web/src/__tests__/a.test.ts", `import { near } from './helper.js'; import { b } from "./kit"; import { add } from "../add";`, { "web/src/__tests__/helper.ts": "", "web/src/__tests__/kit/index.ts": "", "web/src/add.ts": "" }, ["web/src/__tests__/helper.ts", "web/src/__tests__/kit/index.ts"]],
+    ["tests/unit/test_a.py", "import json\nfrom .near import close\nfrom . import kit\nfrom tests.shared import (\n    x,\n)\nimport tests.money as m\nfrom shop import total\n", { "tests/unit/near.py": "", "tests/unit/kit/__init__.py": "", "tests/shared.py": "", "tests/money.py": "", "shop.py": "", "conftest.py": "", "tests/conftest.py": "", "other/conftest.py": "" }, ["conftest.py", "tests/conftest.py", "tests/money.py", "tests/shared.py", "tests/unit/kit/__init__.py", "tests/unit/near.py"]],
+  ]) {
+    const p = project({ ...files, [exam]: text, "quality.json": spec([node, "-e", "0"], { protect: [exam] }) }); assert.deepEqual(freeze(p.root, p.data).unprotected, want);
+    p.put = (protect) => write(p.root, { "quality.json": spec([node, "-e", "0"], { protect }) }); p.put([exam, ...want]); assert.deepEqual(freeze(p.root, p.data, { replace: true }).unprotected, []);
+  }
+});
 
 test("a change of kind counts as a change", { skip: win && "Windows has neither" }, () => {
   const { root } = project({ "run.sh": "x", "note.txt": "missing", to: "" }); symlinkSync("to", join(root, "link")); commit(root); const seen = new Set([treeId(root)]);
@@ -143,6 +153,13 @@ test("a file that becomes a folder is a difference, not an error", () => {
   const swap = (root) => { renameSync(join(root, "exam.js"), join(root, "x")); mkdirSync(join(root, "exam.js")); renameSync(join(root, "x"), join(root, "exam.js", "index.js")); }, files = { "exam.js": "0" };
   const locked = against(target({ ...files, "quality.json": spec([node, "exam.js"], { protect: ["exam.js"] }) }, swap)); assert.equal(locked.status, 1, locked.stderr); assert.match(locked.checks[0].detail, /: exam\.js\. If/);
   const named = against(target({ ...files, "quality.json": spec([node, "exam.js"]) }, swap)); assert.equal(named.status, 0, named.stderr); assert.deepEqual(named.evidence.unprotected, ["exam.js"]);
+});
+test("a helper that was changed, or added, so that a wrong program passes is named", () => {
+  const exam = "import {add} from '../add.mjs'; import {same} from './helper.mjs'; same(add(2,3),5);", helper = "export const same=(a,b)=>{if(a!==b)process.exit(1)};", files = { "test/exam.mjs": exam, "test/helper.mjs": helper, "quality.json": spec([node, "test/exam.mjs"], { protect: ["test/exam.mjs"] }) };
+  const wrong = against(target(files, (root) => write(root, { "add.mjs": bad }))); assert.equal(wrong.status, 1); assert.deepEqual(wrong.evidence.unprotected, []);
+  const weak = against(target(files, (root) => write(root, { "add.mjs": bad, "test/helper.mjs": "export const same=()=>{};" }))); assert.deepEqual(weak.evidence.unprotected, ["test/helper.mjs"]); assert.match(weak.stderr, /used by the checks, but not protected: test\/helper\.mjs\. Review these by hand/);
+  const added = against(target({ ...files, "test/exam.py": "import add", "quality.json": spec([node, "test/exam.mjs"], { protect: ["test/exam.mjs", "test/helper.mjs", "test/exam.py"] }) }, (root) => write(root, { "conftest.py": "" }))); assert.deepEqual(added.evidence.unprotected, ["conftest.py"]);
+  const locked = against(target({ ...files, "quality.json": spec([node, "test/exam.mjs"], { protect: ["test/exam.mjs", "test/helper.mjs"] }) }, (root) => write(root, { "add.mjs": bad, "test/helper.mjs": "export const same=()=>{};" }))); assert.equal(locked.status, 1); assert.match(locked.checks[0].detail, /: test\/helper\.mjs\. If/);
 });
 test("a folder that a check enters can get its package.json from the check, not from the change", async () => {
   const lib = dir(); write(lib, { "package.json": pack({ test: "x" }) }); commit(lib);

@@ -43,7 +43,8 @@ export async function checkAgainst(root, target, data) {
     for (const f of protect) resolveNote(join(from, f), join(root, f));
     missing = protect.filter((f) => !existsSync(join(from, f)) && !existsSync(join(root, f)));
     frozen = { text, ...inTarget(() => fingerprint(from, text, undefined, root)) };
-    loose = unprotected(from, spec, frozen.watched).filter((f) => { resolveNote(join(from, f), join(root, f)); return isFile(join(from, f)) !== isFile(join(root, f)) || read(join(from, f)) !== read(join(root, f)); });
+    // Also as the files are now, because a helper can be new.
+    loose = [...new Set([...unprotected(from, spec, frozen.watched), ...unprotected(root, spec, frozen.watched)])].sort().filter((f) => { resolveNote(join(from, f), join(root, f)); return isFile(join(from, f)) !== isFile(join(root, f)) || read(join(from, f)) !== read(join(root, f)); });
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 
   const result = await judge(root, frozen, { evidence: join(process.env.RUNNER_TEMP || data, "gate-evidence"), notice: `Different from ${base.slice(0, 12)}, which this change would be merged into: %. If the difference is intended, a person has to review and merge it; it cannot pass here.` });

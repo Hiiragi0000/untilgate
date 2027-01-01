@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { git } from "./tree.mjs";
 
 const uses = /\b(npm|npx|pnpm|pnpx|yarn|bun|bunx|turbo|nx|lerna|wireit)\b|--run\b/;
@@ -168,7 +168,25 @@ export function harmless(root, spec, watched) {
   return (p) => (name) => !watched[p].includes(name) && !reached(name) && !reached(name.replace(/^(pre|post)/, ""));
 }
 
-// Project files a check names directly, or through the script it runs, that nobody listed in `protect`.
+// The project files that a test or check loads, where the name is written out. pytest also loads every conftest.py above a test.
+const ENDS = ["", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx", "/index.js", "/index.mjs", "/index.cjs", "/index.ts", "/index.tsx"];
+function loads(root, file) {
+  if (!/\.([mc]?[jt]sx?|py)$/.test(file)) return [];
+  const text = read(file), here = dirname(file), ups = [here], found = new Set(), add = (names) => { const f = names.find(isFile); if (f) found.add(f); };
+  while (ups.at(-1) !== resolve(root) && dirname(ups.at(-1)) !== ups.at(-1)) ups.push(dirname(ups.at(-1)));
+  for (const w of text.split(/["'`\n]/)) if (w && w.length < 300 && !isAbsolute(w)) add([...ENDS.map((e) => resolve(here, w + e)), ...[".js", ".jsx"].map((e) => resolve(here, w.replace(/\.([mc]?)js(x?)$/, ".$1ts$2"))), resolve(root, w)]);
+  if (file.endsWith(".py")) {
+    for (const d of ups) add([join(d, "conftest.py")]);
+    const module = (from, name) => { const at = name.split(".").filter(Boolean); add(at.flatMap((_, i) => { const f = join(from, ...at.slice(0, at.length - i)); return [`${f}.py`, join(f, "__init__.py")]; })); };
+    for (const [, dots, name, all] of text.matchAll(/^[ \t]*(?:from[ \t]+(\.*)([\w.]*)[ \t]+)?import[ \t]+([^#\n]+)/gm)) {
+      const names = all.split(/[\s,()]+/).filter((n) => /^[\w.]+$/.test(n)), bases = dots ? [resolve(here, "../".repeat(dots.length - 1))] : ups;
+      for (const b of bases) for (const n of name === undefined ? names : [name, ...names.map((n) => `${name}.${n}`)]) module(b, n);
+    }
+  }
+  return [...found];
+}
+
+// Project files that a check names directly or through the script it runs, and helpers that a protected test loads, when nobody listed them in `protect`.
 // They may be the code under test, so they are shown to the person rather than locked.
 export function unprotected(root, spec, watched) {
   const listed = new Set((spec.protect ?? []).map((p) => resolve(root, p))), names = new Set();
@@ -176,12 +194,19 @@ export function unprotected(root, spec, watched) {
     for (const w of list) {
       const full = resolve(base, w), rel = posix(relative(root, full));
       // A file elsewhere in the repository counts, a program of this machine does not.
-      if (!w || (rel.startsWith("..") && isAbsolute(w)) || listed.has(full) || rel === "package.json") continue;
+      if (!w || (rel.startsWith("..") && isAbsolute(w)) || listed.has(full) || rel === "package.json" || rel === "quality.json") continue;
       if (isFile(full)) names.add(rel);
     }
   };
-  // What a check of the running app imports from the project.
-  for (const file of spec.criteria.map((c) => c.web ?? c.api).filter(Boolean)) try { look(dirname(resolve(root, file)), readFileSync(resolve(root, file), "utf8").split(/["'`]/)); } catch { /* reported as missing */ }
+  // What a protected file loads from elsewhere is the code under test, unless the check uses the running app.
+  const helper = /(^|\/)(tests?|__tests__|specs?|e2e|checks?|fixtures?)\/|(^|\/)conftest\.py$/i, app = new Set(spec.criteria.map((c) => c.web ?? c.api).filter(Boolean).map((f) => resolve(root, f)));
+  const next = [...listed], done = new Set();
+  for (const f of next) if (!done.has(f)) {
+    done.add(f);
+    const more = loads(root, f).filter((to) => app.has(f) || helper.test(posix(relative(root, to))));
+    look(root, more.map((to) => relative(root, to)));
+    next.push(...more.filter((to) => helper.test(posix(relative(root, to)))));
+  }
   for (const run of commands(spec)) {
     look(root, named(root, run).map((f) => relative(root, f)));
     look(root, args(run));

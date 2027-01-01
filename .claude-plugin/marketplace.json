@@ -2,5 +2,5 @@
   "name": "untilgate",
   "description": "Early prototype",
   "owner": { "name": "untilgate contributors" },
-  "plugins": [{ "name": "untilgate", "source": "./plugin", "description": "Checks agreed acceptance criteria before work is called done" }]
+  "plugins": [{ "name": "untilgate", "source": "./plugin", "description": "Has Claude ask first what only you can know, has fresh agents use the result while you are away and Claude fix what they find, and can check agreed acceptance criteria before work is called done" }]
 }

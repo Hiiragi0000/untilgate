@@ -24,7 +24,7 @@ The sentence also goes along when a scheduled task or `/loop` runs, or when a ba
 | Vague requests at which Claude Code asked | 3 of 20 | 39 of 40 |
 | Small everyday requests at which Claude Code asked | not measured | 0 of 26 |
 
-Measured in December 2026. In the first two rows, Claude also played the owner and judged the results. The first row is Claude Code with this plugin on ten small tasks: with the sentence it took about 20% (Opus) to 47% (Sonnet) longer and cost about 13% to 23% more. In the second row the questions were a step of their own and the sentence was an earlier version. How much it helps real people, or in large projects, is not known yet.
+Measured in December 2026. In the first two rows, Claude also played the owner and judged the results. The first row is Claude Code with this plugin on ten small tasks: with the sentence it took about 20% (Opus) to 47% (Sonnet) longer and cost about 13% to 23% more. The sentence has since been extended for sessions without AskUserQuestion. In the second row the questions were a step of their own and the sentence was an earlier version. How much it helps real people, or in large projects, is not known yet.
 
 You can also put the sentence into your own `~/.claude/CLAUDE.md` instead. With the plugin you do not have to keep it there yourself, and a newer wording arrives when you update the plugin.
 

@@ -159,7 +159,7 @@ test("a helper that was changed, or added, so that a wrong program passes is nam
   const wrong = against(target(files, (root) => write(root, { "add.mjs": bad }))); assert.equal(wrong.status, 1); assert.deepEqual(wrong.evidence.unprotected, []);
   const weak = against(target(files, (root) => write(root, { "add.mjs": bad, "test/helper.mjs": "export const same=()=>{};" }))); assert.deepEqual(weak.evidence.unprotected, ["test/helper.mjs"]); assert.match(weak.stderr, /used by the checks, but not protected: test\/helper\.mjs\. Review these by hand/);
   const added = against(target({ ...files, "test/exam.py": "import add", "quality.json": spec([node, "test/exam.mjs"], { protect: ["test/exam.mjs", "test/helper.mjs", "test/exam.py"] }) }, (root) => write(root, { "conftest.py": "" }))); assert.deepEqual(added.evidence.unprotected, ["conftest.py"]);
-  const locked = against(target({ ...files, "quality.json": spec([node, "test/exam.mjs"], { protect: ["test/exam.mjs", "test/helper.mjs"] }) }, (root) => write(root, { "add.mjs": bad, "test/helper.mjs": "export const same=()=>{};" }))); assert.equal(locked.status, 1); assert.match(locked.checks[0].detail, /: test\/helper\.mjs\. If/);
+  const locked = against(target({ ...files, "quality.json": spec([node, "test/exam.mjs"], { protect: ["test/exam.mjs", "test/helper.mjs"] }) }, (root) => write(root, { "add.mjs": bad, "test/helper.mjs": "export const same=()=>{};" }))); assert.equal(locked.status, 1); assert.match(locked.checks[0].detail, /: test[\\/]helper\.mjs\. If/);
 });
 test("a folder that a check enters can get its package.json from the check, not from the change", async () => {
   const lib = dir(); write(lib, { "package.json": pack({ test: "x" }) }); commit(lib);

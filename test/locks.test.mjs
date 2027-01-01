@@ -113,7 +113,7 @@ test("pytest also loads what is above the project", () => {
 });
 test("approval on the command line names what stays open", () => {
   const p = project({ "test/a.test.mjs": `import "./helper.mjs";`, "test/helper.mjs": "", "quality.json": spec([node, "-e", "0"], { protect: ["test/a.test.mjs", "test/hleper.mjs"] }) }), r = spawnSync(node, [join(import.meta.dirname, "../plugin/src/cli.mjs"), "freeze"], { cwd: p.root, encoding: "utf8", env: { ...process.env, CLAUDE_PLUGIN_DATA: p.data } });
-  assert.match(r.stdout, /^frozen [0-9a-f]{64}\n$/); assert.match(r.stderr, /will not be reported: test\/helper\.mjs\./); assert.match(r.stderr, /do not exist yet: test\/hleper\.mjs\./);
+  assert.match(r.stdout, /^frozen [0-9a-f]{64}\n$/); assert.match(r.stderr, /will not be reported: test\/helper\.mjs\./); assert.match(r.stderr, /do not exist yet: test[\\/]hleper\.mjs\./);
 });
 
 test("a change of kind counts as a change", { skip: win && "Windows has neither" }, () => {

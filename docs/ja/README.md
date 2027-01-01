@@ -11,7 +11,7 @@
 
 メッセージを送るたびに、次の文も一緒にClaudeに届きます。
 
-> If something that only the user can know would make them send the finished work back, ask it now with AskUserQuestion, at most four questions. Without that tool, decide it yourself and say what you decided.
+> If something that only the user can know would make them send the finished work back, ask it now, at most four questions: with AskUserQuestion or, where that is missing, with what this session has for asking the user. If nobody can answer, decide it yourself and say what you decided.
 
 「あなたにしか分からないことで、後で差し戻す原因になりそうなことがあれば、今、4個まで質問する。質問できない時は自分で決めて、決めたことを伝える」という意味です。設定は要りません。依頼に、後で差し戻す原因になりそうなあいまいな点があると、Claudeはたいてい選択肢付きの質問を4個まで出し、答えを聞いてから作り始めます。小さな依頼では、ふつう質問しません。`claude -p` では質問できないので、Claudeが自分で決めて、決めたことを伝えます。
 
@@ -35,6 +35,8 @@
 Claudeの作業が終わり、その会話に10分間メッセージがないと、Claudeが別のエージェントを3人動かします。3人が知っているのは頼まれた内容だけで、どう作ったかは知りません。プロジェクトの写しの中で、利用者が数週間かけてすることを実際にやってみるよう指示してあります。1人は金額と日付、1人は人と記録、もう1人は画面・コマンド・ファイルを主に見ます。Claudeは、見つかった問題が本当に起きるかを確かめてから直します。直すと新しい問題ができることもあるので、4人目が直す前と後を比べ、見つけた所をClaudeが直します。最後に、直した所とあなたが決める所を数行で伝えます。直した内容を先に見られるように、コミット、プッシュ、デプロイはしないよう指示してあります。
 
 ターミナルでは、始まる時に `Stop hook feedback` と表示されます。文章や小さな変更だけの時は、確認するものがないと一言伝えて終わります。途中でいつ話しかけても構いません。
+
+Claude Codeのプロジェクト機能のスレッドなど、クラウドの環境では、待つ時間は3分です。Claudeが作業を終えて数分たつと、環境が止まるためです。本物のクラウド環境では、まだ試していません。
 
 頼んだことに対して1回だけ動き、次に動くのは、あなたが新しく何かを書いた後だけです。次の時は動きません。
 

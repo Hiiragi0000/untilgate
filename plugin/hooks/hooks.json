@@ -13,7 +13,7 @@
           },
           {
             "type": "command",
-            "command": "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"UserPromptSubmit\",\"additionalContext\":\"If something that only the user can know would make them send the finished work back, ask it now with AskUserQuestion, at most four questions. Without that tool, decide it yourself and say what you decided.\"}}'",
+            "command": "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"UserPromptSubmit\",\"additionalContext\":\"If something that only the user can know would make them send the finished work back, ask it now, at most four questions: with AskUserQuestion or, where that is missing, with what this session has for asking the user. If nobody can answer, decide it yourself and say what you decided.\"}}'",
             "timeout": 10
           }
         ]

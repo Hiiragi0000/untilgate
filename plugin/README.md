@@ -11,7 +11,7 @@ If you want, it also checks agreed acceptance criteria before work is called don
 
 With every message you send, Claude also gets this sentence:
 
-> If something that only the user can know would make them send the finished work back, ask it now with AskUserQuestion, at most four questions. Without that tool, decide it yourself and say what you decided.
+> If something that only the user can know would make them send the finished work back, ask it now, at most four questions: with AskUserQuestion or, where that is missing, with what this session has for asking the user. If nobody can answer, decide it yourself and say what you decided.
 
 There is nothing to set up. When your request leaves open something that would make you send the result back, Claude usually asks up to four questions with answers to choose from, and then starts. Small requests normally start without a question. Where Claude cannot ask, as with plain `claude -p`, it is told to decide and say what it decided.
 
@@ -35,6 +35,8 @@ This runs only in auto mode or `bypassPermissions`, because elsewhere its agents
 When Claude has finished and you have not written in that session for 10 minutes, Claude starts three agents that know what you asked for but not how it was made. They are told to work in a copy of the project and to do with the result what its users would do over several weeks. One looks above all at amounts and dates, one at people and records, one at screens, commands and files. Claude makes sure that each problem is real and fixes it. A fourth agent then compares the result with the one before the fixes, because fixes bring new problems, and Claude repairs what it finds. At the end it tells you in a few lines what it fixed and what is left for you. It is told not to commit, push or deploy the fixes, so you can look at them first.
 
 In the terminal the check begins with the line `Stop hook feedback`. After a piece of writing or a small edit, Claude only says that there was nothing to check. You can write at any time.
+
+In a cloud session, such as a thread of Claude Code Projects, the wait is 3 minutes, because the machine there stops a few minutes after Claude does. This has not been tried in a real cloud session yet.
 
 It happens once after what you asked for, and again only when you have written something new. It does not happen
 

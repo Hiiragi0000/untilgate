@@ -14,7 +14,7 @@ test("Claude is told to ask what only the user can know, and the person sees not
   for (const o of said) {
     assert.deepEqual(Object.keys(o), ["hookSpecificOutput"]); // a systemMessage would show up in the conversation
     assert.equal(o.hookSpecificOutput.hookEventName, "UserPromptSubmit");
-    assert.match(o.hookSpecificOutput.additionalContext, /AskUserQuestion[^]*Without that tool, decide/);
+    assert.match(o.hookSpecificOutput.additionalContext, /AskUserQuestion or, where that is missing, [^]*If nobody can answer, decide/);
   }
 });
 test("every README quotes the sentence as it is sent", () => {

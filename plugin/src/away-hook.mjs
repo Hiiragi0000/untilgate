@@ -1,12 +1,13 @@
 // Stop, in the background (asyncRewake). When the user has not written for a while after a stretch of work, it wakes Claude, which has the work used by fresh agents and fixes what they find.
 // It stays silent until the user has asked for something, Claude has used a tool for it and files have changed.
+// In a cloud session, as in Claude Code Projects, the machine stops a few minutes after Claude has: 4 to 5 when measured on 1 January 2027. So the wait is shorter there.
 // SessionStart: it notes which conversation this Claude Code shows, because /clear, /branch and /resume go on in another one while the wait of the old one still runs.
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-const start = Date.now(), parent = process.ppid, input = JSON.parse(readFileSync(0, "utf8")), seconds = Number(process.env.UNTILGATE_AWAY_SECONDS || 600);
-const away = Math.min(3600, Number.isNaN(seconds) ? 600 : seconds) * 1000;
+const start = Date.now(), parent = process.ppid, input = JSON.parse(readFileSync(0, "utf8")), usual = process.env.CLAUDE_CODE_REMOTE === "true" ? 180 : 600, seconds = Number(process.env.UNTILGATE_AWAY_SECONDS || usual);
+const away = Math.min(3600, Number.isNaN(seconds) ? usual : seconds) * 1000;
 if (!(away > 0)) process.exit(0); // UNTILGATE_AWAY_SECONDS=0 turns it off
 if (/^sdk-/.test(process.env.CLAUDE_CODE_ENTRYPOINT) || process.env.CLAUDE_CODE_SESSION_ATTENDED === "0") process.exit(0); // `claude -p` and SDK programs would stay open for the whole wait. The second one is for `claude -p` inside another session, which passes its entrypoint on
 if (!process.env.CLAUDE_PLUGIN_DATA) process.exit(0);
@@ -18,7 +19,8 @@ if ((input.background_tasks ?? []).some((t) => /^(subagent|workflow|teammate|clo
 const read = () => { try { return readFileSync(input.transcript_path, "utf8").split("\n").flatMap((l) => { if (!/"user"|"assistant"|"queued_command"/.test(l)) return []; try { return [JSON.parse(l)]; } catch { return []; } }); } catch { return []; } };
 const words = (c) => (typeof c === "string" ? c : (c ?? []).filter((b) => b.type === "text").map((b) => b.text).join("\n"));
 const typed = (e) => { const w = words(e.message?.content); return w.trim() && !/^\s*(<(?!command-message|pasted_content)|\[Request interrupted)/.test(w); }; // a host that does not say who wrote it
-const own = (e) => (e.type === "attachment" ? e.attachment?.type === "queued_command" && e.attachment.commandMode === "prompt" && (e.attachment.origin?.kind ?? "human") === "human" // written while Claude was working
+const handedOn = (e) => /^(user|attachment)$/.test(e.type) && (e.origin ?? e.attachment?.origin)?.subkind === "projects-relay"; // in Projects most requests reach a thread through the project's chat
+const own = (e) => handedOn(e) || (e.type === "attachment" ? e.attachment?.type === "queued_command" && e.attachment.commandMode === "prompt" && !e.attachment.isMeta && (e.attachment.origin?.kind ?? "human") === "human" // written while Claude was working
   : e.type === "user" && !e.isMeta && !e.isSidechain && !e.isCompactSummary && (e.toolUseResult?.answers || (e.origin ? e.origin.kind === "human" : typed(e)))); // answers: to a question of Claude's
 const woke = (e) => /^(user|attachment)$/.test(e.type) && !e.toolUseResult && !e.isCompactSummary && !own(e) && /UntilGate: the user has not written for/.test(JSON.stringify(e.message ?? e.attachment)); // the text below. A branch takes it along
 const at = (e) => Date.parse(e.timestamp);

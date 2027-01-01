@@ -38,7 +38,15 @@ test("whatever way the user asks, it counts", async () => {
   for (const ask of [(o) => says(o, "<command-message>foo</command-message>", { origin: { kind: "human" } }), (o) => says(o, "<pasted_content>仕様</pasted_content>", { origin: { kind: "human" } }), (o) => says(o, [{ type: "text", text: "家計簿を作って" }]),
     (o) => line(o, { type: "attachment", attachment: { type: "queued_command", commandMode: "prompt", origin: { kind: "human" } } }), (o) => line(o, { type: "attachment", attachment: { type: "queued_command", commandMode: "prompt" } }), (o) => says(o, "<command-message>foo</command-message>"), (o) => says(o, [{ type: "tool_result", content: "" }], { toolUseResult: { answers: { "端数は?": "切り上げ" } } })]) { const o = place(); ask(o); work(o); await wakes(o, String(ask)); gone(o); }
   for (const e of [{ isMeta: true }, { isCompactSummary: true }, { isSidechain: true }]) { const o = place(); says(o, "x", e); work(o); await quiet(o, JSON.stringify(e)); gone(o); }
-  const o = place(); says(o, "<local-command-stdout></local-command-stdout>"); for (const commandMode of ["prompt", "task-notification"]) line(o, { type: "attachment", attachment: { type: "queued_command", commandMode, origin: { kind: "task-notification" } } }); line(o, { type: "attachment", attachment: { type: "queued_command", commandMode: "task-notification" } }); says(o, "<task-notification>done</task-notification>"); work(o); await quiet(o, "none is from the user"); gone(o);
+  const o = place(); says(o, "<local-command-stdout></local-command-stdout>"); for (const commandMode of ["prompt", "task-notification"]) line(o, { type: "attachment", attachment: { type: "queued_command", commandMode, origin: { kind: "task-notification" } } }); line(o, { type: "attachment", attachment: { type: "queued_command", commandMode: "task-notification" } }); line(o, { type: "attachment", attachment: { type: "queued_command", commandMode: "prompt", isMeta: true } }); says(o, "<task-notification>done</task-notification>"); work(o); await quiet(o, "none is from the user"); gone(o);
+});
+test("in Claude Code Projects a request that the project's chat hands on counts", async () => {
+  const origin = { kind: "task-notification", subkind: "projects-relay" };
+  for (const ask of [(o) => says(o, '<relay from="coordinator">家計簿を作って</relay>', { isMeta: true, origin }), (o) => line(o, { type: "attachment", attachment: { type: "queued_command", commandMode: "prompt", isMeta: true, origin } })]) { const o = place(); ask(o); work(o); await wakes(o, String(ask)); gone(o); }
+});
+test("in the cloud the wait ends before the machine stops", async () => {
+  const fast = `--import=data:text/javascript,${encodeURIComponent('import t from "node:timers/promises"; import { syncBuiltinESMExports as s } from "node:module"; t.setTimeout = async () => {}; s();')}`; // a clock that does not wait
+  for (const [CLAUDE_CODE_REMOTE, minutes] of [["true", 3], [undefined, 10]]) { const o = place(); says(o, "家計簿を作って"); work(o); const r = await run(o, {}, undefined, "", { CLAUDE_CODE_REMOTE, NODE_OPTIONS: fast }); assert.equal(r.code, 2, r.err); assert.match(r.err, new RegExp(`for ${minutes} minutes`)); gone(o); }
 });
 test("nothing happens after talk, or while something still works", async () => {
   const o = place(); work(o); await sleep(60); says(o, "409って何?"); await quiet(o, "nothing was done");

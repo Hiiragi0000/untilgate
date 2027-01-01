@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { git } from "./tree.mjs";
 
 const uses = /\b(npm|npx|pnpm|pnpx|yarn|bun|bunx|turbo|nx|lerna|wireit)\b|--run\b/;
@@ -168,21 +168,35 @@ export function harmless(root, spec, watched) {
   return (p) => (name) => !watched[p].includes(name) && !reached(name) && !reached(name.replace(/^(pre|post)/, ""));
 }
 
-// The project files that a test or check loads, where the name is written out. pytest also loads every conftest.py above a test.
-const ENDS = ["", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx", "/index.js", "/index.mjs", "/index.cjs", "/index.ts", "/index.tsx"];
+// Where tests keep what they use. At the top of a project these other names mean that too; further down, `helpers` is often a part of the product.
+const KIT = "tests?|__tests__|specs?|e2e|cypress|checks?|acceptance|fixtures?|__fixtures__|testdata|__snapshots__|__mocks__|test[-_]?(?:utils?|helpers?|support)";
+const helper = (rel) => new RegExp(`(^|/)(${KIT})/|^(helpers?|support|integration)/|(^|/)conftest\\.py$|\\.snapshot$|-snapshots/`, "i").test(rel);
+const under = (dir) => { try { return readdirSync(dir, { recursive: true }).map((n) => join(dir, n)).filter(isFile); } catch { return []; } };
+
+// The project files that a test or check loads, where the name is written out, and those that its runner loads without a word: conftest.py above it, and snapshots.
+const ENDS = ["", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx", ".json", "/index.js", "/index.mjs", "/index.cjs", "/index.ts", "/index.tsx"];
 function loads(root, file) {
   if (!/\.([mc]?[jt]sx?|py)$/.test(file)) return [];
   const text = read(file), here = dirname(file), ups = [here], found = new Set(), add = (names) => { const f = names.find(isFile); if (f) found.add(f); };
   while (ups.at(-1) !== resolve(root) && dirname(ups.at(-1)) !== ups.at(-1)) ups.push(dirname(ups.at(-1)));
-  for (const w of text.split(/["'`\n]/)) if (w && w.length < 300 && !isAbsolute(w)) add([...ENDS.map((e) => resolve(here, w + e)), ...[".js", ".jsx"].map((e) => resolve(here, w.replace(/\.([mc]?)js(x?)$/, ".$1ts$2"))), resolve(root, w)]);
+  for (const part of text.split(/["'`\n]/)) {
+    const w = part.replace(/^\$\{[^}]*\}\//, ""), alias = /^(?:#|[@~]\/)(.+)/.exec(w)?.[1];
+    if (!w || w.length > 300 || isAbsolute(w)) continue;
+    add([...ENDS.map((e) => resolve(here, w + e)), ...[".js", ".jsx"].map((e) => resolve(here, w.replace(/\.([mc]?)js(x?)$/, ".$1ts$2"))), resolve(root, w)]);
+    if (alias) add(["", "src"].flatMap((d) => ENDS.map((e) => resolve(root, d, alias + e))));
+    // join(here, "fixtures", "orders.json")
+    if (/^[^\\/\s]+\.\w+$/.test(w)) for (const d of ["fixtures", "__fixtures__", "testdata", "data"]) add([here, dirname(here)].map((at) => resolve(at, d, w)));
+  }
   if (file.endsWith(".py")) {
-    for (const d of ups) add([join(d, "conftest.py")]);
+    for (const d of new Set([...ups, ...upwards(root)])) add([join(d, "conftest.py")]);
+    for (const d of ups) if (read(join(d, "__init__.py")).trim()) add([join(d, "__init__.py")]);
     const module = (from, name) => { const at = name.split(".").filter(Boolean); add(at.flatMap((_, i) => { const f = join(from, ...at.slice(0, at.length - i)); return [`${f}.py`, join(f, "__init__.py")]; })); };
-    for (const [, dots, name, all] of text.matchAll(/^[ \t]*(?:from[ \t]+(\.*)([\w.]*)[ \t]+)?import[ \t]+([^#\n]+)/gm)) {
-      const names = all.split(/[\s,()]+/).filter((n) => /^[\w.]+$/.test(n)), bases = dots ? [resolve(here, "../".repeat(dots.length - 1))] : ups;
+    for (const [, dots, name, several, all] of text.replace(/#.*/g, "").matchAll(/^[ \t]*(?:from[ \t]+(\.*)([\w.]*)[ \t]+)?import[ \t]*(?:\(([^)]*)\)|[ \t]([^\n]+))/gm)) {
+      const names = (several ?? all).split(/[\s,()]+/).filter((n) => /^[\w.]+$/.test(n)), bases = dots ? [resolve(here, "../".repeat(dots.length - 1))] : ups;
       for (const b of bases) for (const n of name === undefined ? names : [name, ...names.map((n) => `${name}.${n}`)]) module(b, n);
     }
-  }
+    for (const [, several] of text.matchAll(/^pytest_plugins\s*=\s*([[(][^\])]*|.*)/gm)) for (const [, n] of several.matchAll(/["']([\w.]+)["']/g)) for (const b of ups) module(b, n);
+  } else for (const f of [`${file}.snapshot`, join(here, "__snapshots__", `${basename(file)}.snap`), ...under(`${file}-snapshots`)]) add([f]);
   return [...found];
 }
 
@@ -199,13 +213,13 @@ export function unprotected(root, spec, watched) {
     }
   };
   // What a protected file loads from elsewhere is the code under test, unless the check uses the running app.
-  const helper = /(^|\/)(tests?|__tests__|specs?|e2e|checks?|fixtures?)\/|(^|\/)conftest\.py$/i, app = new Set(spec.criteria.map((c) => c.web ?? c.api).filter(Boolean).map((f) => resolve(root, f)));
+  const app = new Set(spec.criteria.map((c) => c.web ?? c.api).filter(Boolean).map((f) => resolve(root, f)));
   const next = [...listed], done = new Set();
   for (const f of next) if (!done.has(f)) {
     done.add(f);
-    const more = loads(root, f).filter((to) => app.has(f) || helper.test(posix(relative(root, to))));
+    const more = loads(root, f).filter((to) => app.has(f) || helper(posix(relative(root, to))));
     look(root, more.map((to) => relative(root, to)));
-    next.push(...more.filter((to) => helper.test(posix(relative(root, to)))));
+    next.push(...more.filter((to) => helper(posix(relative(root, to)))));
   }
   for (const run of commands(spec)) {
     look(root, named(root, run).map((f) => relative(root, f)));

@@ -10,7 +10,12 @@ const codes = { passed: 0, failed: 1, blocked: 3, unverified: 4 };
 // The checks have process groups of their own, so Ctrl+C or a cancelled CI job would leave them running.
 for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(s, () => { stopAll(); process.exit(130); });
 try {
-  if (cmd === "freeze") console.log(`frozen ${freeze(process.cwd(), data, { replace: rest.includes("--replace") }).digest}`);
+  if (cmd === "freeze") {
+    const { digest, unprotected, parts } = freeze(process.cwd(), data, { replace: rest.includes("--replace") }), later = parts.filter(([, h]) => h === "missing").map(([p]) => p);
+    console.log(`frozen ${digest}`);
+    if (unprotected.length) console.error(`The checks use these files, but later changes to them will not be reported: ${unprotected.join(", ")}. List any that decide the verdict in "protect".`);
+    if (later.length) console.error(`These protected files do not exist yet: ${later.join(", ")}. Writing them changes what was approved.`);
+  }
   // An empty or mistyped target must never turn into a check of the local approval.
   else if (cmd === "check" && rest.length) {
     if (rest.length !== 2 || rest[0] !== "--base") throw Error("usage: check --base <commit>");
